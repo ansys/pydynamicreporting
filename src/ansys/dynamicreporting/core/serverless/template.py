@@ -739,6 +739,53 @@ class HeaderLayout(Layout):
 class IteratorLayout(Layout):
     report_type: str = ReportType.ITERATOR_LAYOUT
 
+    def get_iteration_tags(self) -> list[str]:
+        """Gets the primary and secondary iteration tags."""
+        params = self.get_params()
+        return [params.get("tag", ""), params.get("secondary_tag", "")]
+
+    def set_iteration_tags(self, value: list[str] | None = None) -> None:
+        """Sets the primary and secondary iteration tags from a list of two strings."""
+        tags = value or ["", ""]
+        if (
+            not isinstance(tags, list)
+            or len(tags) != 2
+            or not all(isinstance(t, str) for t in tags)
+        ):
+            raise ValueError(
+                "Input must be a list containing two strings: a primary tag and a secondary tag."
+            )
+
+        params = self.get_params()
+        params["tag"] = tags[0]
+        params["secondary_tag"] = tags[1]
+        self.set_params(params)
+
+    def get_sort_tag(self) -> list[bool]:
+        """Gets the sorting configuration as a list: [enable_sort, reverse_sort]."""
+        params = self.get_params()
+        return [params.get("sort", True), params.get("reverse_sort", False)]
+
+    def set_sort_tag(self, value: list[bool] | None = None) -> None:
+        """Sets the sorting configuration from a list of two booleans."""
+        sort_config = value or [True, False]
+        if (
+            not isinstance(sort_config, list)
+            or len(sort_config) != 2
+            or not all(isinstance(v, bool) for v in sort_config)
+        ):
+            raise ValueError(
+                "Input must be a list containing two booleans: [enable_sort, reverse_sort]."
+            )
+
+        params = self.get_params()
+        enable_sort, reverse_sort = sort_config
+
+        params["sort"] = enable_sort
+        # If sorting is disabled, reverse_sort is implicitly False.
+        params["reverse_sort"] = reverse_sort if enable_sort else False
+        self.set_params(params)
+
 
 class TagPropertyLayout(Layout):
     report_type: str = ReportType.TAG_PROPS_LAYOUT
