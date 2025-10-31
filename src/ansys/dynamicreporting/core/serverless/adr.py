@@ -1090,7 +1090,7 @@ class ADR:
             out_template.parent = Template.get(
                 guid=parent.guid, using=kwargs.get("using", "default")
             )
-        out_template.reorder_children()  # preserves legacy code from Server.copy_items
+        out_template.reorder_children()  # preserves legacy behavior from Server.copy_items
         children = out_template.children
         out_template.children = []
         out_template.reinit()
