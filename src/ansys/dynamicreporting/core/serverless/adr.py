@@ -1256,30 +1256,41 @@ class ADR:
             count += 1
         return count
 
-    def _copy_template(self, template: Template, **kwargs) -> Template:
-        # depth-first walk down from the root, which is 'template',
-        # and copy the children along the way.
-        out_template = copy.deepcopy(template)
-        if out_template.parent is not None:
-            parent = out_template.parent
+    def _flatten_and_prepare_tree(
+        self,
+        template_node: Template,
+        parent_node: Template | None,
+        **kwargs: Any,
+    ) -> list[Template]:
+        """
+        Recursively flattens a template tree in post-order (leaves-first),
+        preparing each node for saving and returning the new flat list.
+
+        This version incorporates the legacy reorder_children() logic.
+        """
+        template_node.reinit()
+        if parent_node is not None:
             # parents are always copied first, so they should exist
-            out_template.parent = Template.get(
-                guid=parent.guid, using=kwargs.get("using", "default")
+            template_node.parent = Template.get(
+                guid=parent_node.guid, using=kwargs.get("using", "default")
             )
-        out_template.reorder_children()  # preserves legacy code from Server.copy_items
-        children = out_template.children
-        out_template.children = []
-        out_template.reinit()
-        out_template.save(**kwargs)
-        new_children = []
-        for child in children:
-            child.parent = out_template
-            new_child = self._copy_template(child, **kwargs)
-            new_children.append(new_child)
-        out_template.children = new_children
-        out_template.update_children_order()
-        out_template.save(**kwargs)
-        return out_template
+        template_node.reorder_children()
+        original_children = template_node.children
+        template_node.children = []
+        template_node.save(**kwargs)
+
+        branch_flat_list = [template_node]
+        for child in original_children:
+            # The recursive call returns the flattened list for that child's subtree
+            flattened_child_list = self._flatten_and_prepare_tree(child, template_node, **kwargs)
+            # Add the child's entire flattened subtree to this branch's list
+            branch_flat_list.extend(flattened_child_list)
+            template_node.children.append(child)
+
+        # Update the children_order string based on the *new* children list
+        template_node.update_children_order()
+        # Return the completed list for this branch
+        return branch_flat_list
 
     def copy_objects(
         self,
@@ -1310,7 +1321,7 @@ class ADR:
             )
 
         objects = self.query(object_type, query=query)
-        copy_list = []
+        copy_list = []  # This list will hold *all* objects to save, in order
         media_dir = None
 
         if issubclass(object_type, Item):
@@ -1346,8 +1357,13 @@ class ADR:
                 # only copy top-level templates
                 if template.parent is not None:
                     raise ADRException("Only top-level templates can be copied.")
-                new_template = self._copy_template(template, using=target_database)
-                copy_list.append(new_template)
+                new_template_root = copy.deepcopy(template)
+                # This now calls the corrected helper
+                flattened_list = self._flatten_and_prepare_tree(
+                    new_template_root, None, using=target_database
+                )
+                copy_list.extend(flattened_list)
+
         else:  # sessions, datasets
             copy_list = list(objects)
 
