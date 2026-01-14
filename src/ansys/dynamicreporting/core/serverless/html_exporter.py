@@ -1,8 +1,8 @@
 import base64
 import os
+from dataclasses import dataclass
 from pathlib import Path
-import re
-from typing import Any
+from typing import Any, Sequence
 
 from ..adr_utils import get_logger
 
@@ -16,7 +16,15 @@ from ..utils.html_export_constants import (
     VIEWER_IMAGES_OLD,
     VIEWER_JS,
     VIEWER_UTILS,
+    MATHJAX_FILES,
 )
+
+
+@dataclass(frozen=True)
+class StaticBundle:
+    files: Sequence[str]
+    source_prefix: str
+    target_prefix: str
 
 
 class ServerlessReportExporter:
@@ -60,7 +68,12 @@ class ServerlessReportExporter:
         self._logger = logger or get_logger()
         self._no_inline = no_inline_files
         self._ansys_version = ansys_version
+        self._ansys_version_str = str(ansys_version)
         self._dark_mode = dark_mode
+
+        self._path_patterns = self._build_path_patterns()
+        self._viewer_bundles = self._build_viewer_bundles()
+        self._required_dirs = self._build_required_dirs()
 
         # State tracking properties
         self._filemap: dict[str, str] = {}
@@ -69,6 +82,78 @@ class ServerlessReportExporter:
         self._total_data_uri_size = 0
         self._max_inline_size = 1024 * 1024 * 500  # 500MB
         self._inline_size_exception = False
+
+    def _build_path_patterns(self) -> tuple[str, ...]:
+        """Compute the search prefixes used when rewriting asset references (legacy priority)."""
+        patterns: list[str] = []
+        if self._ansys_version is not None:
+            patterns.append(f"{self._static_url}ansys{self._ansys_version_str}/")
+        patterns.extend([self._static_url, self._media_url])
+        if self._ansys_version is not None:
+            patterns.append(f"/ansys{self._ansys_version_str}/")
+        return tuple(patterns)
+
+    def _build_viewer_bundles(self) -> list[StaticBundle]:
+        """Return the viewer-related asset bundles copied for offline usage."""
+        nexus_root = f"ansys{self._ansys_version_str}/nexus/"
+        three_root = f"{nexus_root}threejs/"
+        draco_root = f"{three_root}libs/draco/"
+        return [
+            StaticBundle(VIEWER_UTILS, f"{nexus_root}utils/", f"{nexus_root}utils/"),
+            StaticBundle(VIEWER_JS, nexus_root, nexus_root),
+            StaticBundle(
+                CONTEXT_MENU_JS,
+                f"{nexus_root}novnc/vendor/jQuery-contextMenu/",
+                f"{nexus_root}novnc/vendor/jQuery-contextMenu/",
+            ),
+            StaticBundle(THREE_JS, three_root, three_root),
+            StaticBundle(DRACO_JS, draco_root, draco_root),
+            StaticBundle(DRACO_JS, f"{draco_root}gltf/", f"{draco_root}gltf/"),
+        ]
+
+    def _mathjax_target_path(self, source_rel_path: str) -> str:
+        """Map a MathJax source path to its legacy target within the media folder."""
+        if "mathjax/" in source_rel_path:
+            return "media/" + source_rel_path.split("mathjax/", 1)[1]
+        return "media/" + os.path.basename(source_rel_path)
+
+    def _build_required_dirs(self) -> set[str]:
+        """Precompute output subdirectories to mirror legacy layout and avoid clutter."""
+        dirs: set[str] = {"media", "media/images", "webfonts"}
+
+        for path in MATHJAX_FILES:
+            parent = os.path.dirname(self._mathjax_target_path(path))
+            if parent:
+                dirs.add(parent)
+
+        for bundle in self._viewer_bundles:
+            for file in bundle.files:
+                parent = os.path.dirname(bundle.target_prefix + file)
+                if parent:
+                    dirs.add(parent)
+
+        if self._ansys_version_str:
+            dirs.add(f"ansys{self._ansys_version_str}/nexus/images")
+            dirs.add(f"ansys{self._ansys_version_str}/nexus/utils")
+
+        return dirs
+
+    def _process_html(self, html: str) -> str:
+        """Rewrite the rendered HTML so all assets resolve locally (legacy ordering)."""
+        html = self._replace_blocks(html, "<link", "/>")
+        html = self._replace_blocks(html, "<img id='guiicon", ">")
+        html = self._replace_blocks(html, "e.src = '", "';")
+        html = self._replace_blocks(html, "<script src=", "</script>")  # src-first scripts
+        html = self._replace_blocks(html, "<script", "</script>")  # any-order scripts (MathJax)
+        html = self._replace_blocks(html, "<a href=", ">")
+        html = self._replace_blocks(html, "<img src=", ">")
+        html = self._replace_blocks(html, "<source src=", ">")
+        html = self._replace_blocks(html, ".key_images = {", ".update();")
+        # Always inline viewer/fetch payloads for portability
+        html = self._replace_blocks(html, "GLTFViewer", ");", inline=True)
+        html = self._inline_ansys_viewer(html)
+        html = self._replace_blocks(html, "await fetch(", ");", inline=True)
+        return html
 
     def _should_use_data_uri(self, size: int) -> bool:
         """Determines if an asset should be inlined based on settings and size limits."""
@@ -96,21 +181,7 @@ class ServerlessReportExporter:
         # Always copy special files (parity with legacy so offline references never break)
         self._copy_special_files()
 
-        html = self._html_content
-        html = self._replace_blocks(html, "<link", "/>")
-        html = self._replace_blocks(html, "<img id='guiicon", ">")
-        html = self._replace_blocks(html, "e.src = '", "';")
-        html = self._replace_blocks(html, "<script src=", "</script>")  # src-first scripts
-        html = self._replace_blocks(html, "<script", "</script>")  # any-order scripts (MathJax)
-        html = self._replace_blocks(html, "<a href=", ">")
-        html = self._replace_blocks(html, "<img src=", ">")
-        html = self._replace_blocks(html, "<source src=", ">")
-        html = self._replace_blocks(html, ".key_images = {", ".update();")
-        # Always inline viewer/fetch payloads for portability
-        html = self._replace_blocks(html, "GLTFViewer", ");", inline=True)
-        html = self._inline_ansys_viewer(html)
-        html = self._replace_blocks(html, "await fetch(", ");", inline=True)
-
+        html = self._process_html(self._html_content)
         # If the template rendered a fragment (a <div>), wrap it into a full document
         final_html = self._wrap_full_document(html)
 
@@ -165,19 +236,11 @@ class ServerlessReportExporter:
         """
         self._replaced_file_ext = None
         current = 0
-        ver = str(self._ansys_version) if self._ansys_version is not None else ""
-
-        patterns = []
-        if ver:
-            patterns.append(f"{self._static_url}ansys{ver}/")
-        patterns.extend([self._static_url, self._media_url])
-        if ver:
-            patterns.append(f"/ansys{ver}/")
 
         while True:
             # Find the next match using the legacy priority order
             idx1 = -1
-            for pat in patterns:
+            for pat in self._path_patterns:
                 pos = text.find(pat, current)
                 if pos != -1:
                     idx1 = pos
@@ -210,101 +273,57 @@ class ServerlessReportExporter:
         Copies static assets that are referenced indirectly (inside JS) or expected
         by the legacy layout into the output directory.
         """
-        # --- MathJax (core + fonts) ---
-        mathjax_files = [
-            "website/scripts/mathjax/jax/input/TeX/config.js",
-            "website/scripts/mathjax/jax/input/MathML/config.js",
-            "website/scripts/mathjax/jax/input/AsciiMath/config.js",
-            "website/scripts/mathjax/extensions/tex2jax.js",
-            "website/scripts/mathjax/extensions/mml2jax.js",
-            "website/scripts/mathjax/extensions/asciimath2jax.js",
-            "website/scripts/mathjax/extensions/MathZoom.js",
-            "website/scripts/mathjax/extensions/MathMenu.js",
-            "website/scripts/mathjax/extensions/MathEvents.js",
-            "website/scripts/mathjax/jax/element/mml/jax.js",
-            "website/scripts/mathjax/jax/input/TeX/jax.js",
-            "website/scripts/mathjax/extensions/TeX/AMSmath.js",
-            "website/scripts/mathjax/extensions/TeX/AMSsymbols.js",
-            "website/scripts/mathjax/extensions/TeX/noErrors.js",
-            "website/scripts/mathjax/extensions/TeX/noUndefined.js",
-            "website/scripts/mathjax/config/TeX-AMS-MML_SVG.js",
-            "website/scripts/mathjax/jax/output/SVG/jax.js",
-            "website/scripts/mathjax/jax/output/SVG/fonts/TeX/fontdata.js",
-            "website/scripts/mathjax/jax/output/SVG/fonts/TeX/Main/Regular/BasicLatin.js",
-            "website/scripts/mathjax/jax/output/SVG/fonts/TeX/Size1/Regular/Main.js",
-            "website/scripts/mathjax/MathJax.js",  # important: top-level loader
-            "website/images/MenuArrow-15.png",
-        ]
-        for f in mathjax_files:
-            target_path = "media/" + (
-                f.split("mathjax/")[-1] if "mathjax/" in f else os.path.basename(f)
-            )
-            self._copy_static_file(f, target_path)
+        self._copy_mathjax_assets()
+        self._copy_favicon_assets()
+        self._copy_viewer_images()
+        self._copy_viewer_payloads()
+        self._copy_webfonts()
+        self._copy_legacy_jquery()
 
-        # --- Favicon ---
-        # Legacy HTML links to favicon.ico, but only favicon.png exists in static.
-        # Copy favicon.png and duplicate it as favicon.ico.
+    def _copy_mathjax_assets(self):
+        """Copy MathJax assets to the media folder, preserving legacy target paths."""
+        for source in MATHJAX_FILES:
+            self._copy_static_file(source, self._mathjax_target_path(source))
+
+    def _copy_favicon_assets(self):
+        """Ensure both PNG and ICO favicons exist in media for legacy references."""
         self._copy_static_file("website/images/favicon.png", "media/favicon.png")
         self._copy_static_file("website/images/favicon.png", "media/favicon.ico")
 
-        # --- Nexus + old viewer images ---
-        # 1) Keep a copy in ./media (some templates refer there)
+    def _copy_viewer_images(self):
+        """Copy viewer-related images to media and ansys{ver} locations (with fallbacks)."""
         for img in NEXUS_IMAGES + VIEWER_IMAGES_OLD:
             self._copy_static_file(f"website/images/{img}", f"media/{img}")
 
-        # 2) Ensure they also exist under ./ansys{ver}/nexus/images (viewer expects this path)
-        # primary -> ansys{ver}/nexus/images/<img>, fallback -> website/images/<img>
-        def _copy_ansys_image_with_fallback(img_name: str):
-            primary_src = f"ansys{self._ansys_version}/nexus/images/{img_name}"
-            primary_src_file = self._static_dir / primary_src
-            target = f"ansys{self._ansys_version}/nexus/images/{img_name}"
-
-            if primary_src_file.is_file():
-                self._copy_static_file(primary_src, target)
-            else:
-                # Fallback: copy from website/images into the ansys images target
-                fallback_src = f"website/images/{img_name}"
-                self._copy_static_file(fallback_src, target)
-
         for img in set(NEXUS_IMAGES + VIEWER_IMAGES_OLD + ["proxy_viewer.png", "play.png"]):
-            _copy_ansys_image_with_fallback(img)
+            self._copy_ansys_image_with_fallback(img)
 
-        # --- Modern viewer payload kept under ./ansys{ver}/... ---
-        self._copy_static_files(
-            VIEWER_UTILS,
-            f"ansys{self._ansys_version}/nexus/utils/",
-            f"ansys{self._ansys_version}/nexus/utils/",
-        )
-        self._copy_static_files(
-            VIEWER_JS, f"ansys{self._ansys_version}/nexus/", f"ansys{self._ansys_version}/nexus/"
-        )
-        self._copy_static_files(
-            CONTEXT_MENU_JS,
-            f"ansys{self._ansys_version}/nexus/novnc/vendor/jQuery-contextMenu/",
-            f"ansys{self._ansys_version}/nexus/novnc/vendor/jQuery-contextMenu/",
-        )
-        self._copy_static_files(
-            THREE_JS,
-            f"ansys{self._ansys_version}/nexus/threejs/",
-            f"ansys{self._ansys_version}/nexus/threejs/",
-        )
-        self._copy_static_files(
-            DRACO_JS,
-            f"ansys{self._ansys_version}/nexus/threejs/libs/draco/",
-            f"ansys{self._ansys_version}/nexus/threejs/libs/draco/",
-        )
-        self._copy_static_files(
-            DRACO_JS,
-            f"ansys{self._ansys_version}/nexus/threejs/libs/draco/gltf/",
-            f"ansys{self._ansys_version}/nexus/threejs/libs/draco/gltf/",
-        )
+    def _copy_ansys_image_with_fallback(self, img_name: str) -> None:
+        primary_src = f"ansys{self._ansys_version_str}/nexus/images/{img_name}"
+        primary_src_file = self._static_dir / primary_src
+        target = f"ansys{self._ansys_version_str}/nexus/images/{img_name}"
 
-        # --- Webfonts (kept in ./webfonts like legacy) ---
+        if primary_src_file.is_file():
+            self._copy_static_file(primary_src, target)
+        else:
+            # Fallback: copy from website/images into the ansys images target
+            fallback_src = f"website/images/{img_name}"
+            self._copy_static_file(fallback_src, target)
+
+    def _copy_viewer_payloads(self):
+        """Copy modern viewer JS payloads (utils/core/context menu/three/draco)."""
+        for bundle in self._viewer_bundles:
+            self._copy_static_files(bundle.files, bundle.source_prefix, bundle.target_prefix)
+
+    def _copy_webfonts(self):
+        """Copy icon fonts to ./webfonts to match legacy export layout."""
         self._copy_static_files(FONTS, "website/webfonts/", "webfonts/")
 
-        # --- Legacy parity: copy jquery.min.js into ansys{ver}/nexus/utils ---
+    def _copy_legacy_jquery(self):
+        """Legacy parity: place jquery.min.js in ansys{ver}/nexus/utils."""
         self._copy_static_file(
-            "website/scripts/jquery.min.js", f"ansys{self._ansys_version}/nexus/utils/jquery.min.js"
+            "website/scripts/jquery.min.js",
+            f"ansys{self._ansys_version_str}/nexus/utils/jquery.min.js",
         )
 
     def _copy_static_file(self, source_rel_path: str, target_rel_path: str):
@@ -320,7 +339,7 @@ class ServerlessReportExporter:
         else:
             self._logger.warning(f"Warning: Static source file not found: {source_file}")
 
-    def _copy_static_files(self, files: list[str], source_prefix: str, target_prefix: str):
+    def _copy_static_files(self, files: Sequence[str], source_prefix: str, target_prefix: str):
         """Helper to copy a list of files using prefixes."""
         for f in files:
             self._copy_static_file(source_prefix.lstrip("/") + f, target_prefix + f)
@@ -356,7 +375,7 @@ class ServerlessReportExporter:
             return self._filemap[pathname]
 
         # Resolve source file location based on the raw pathname (no normalization)
-        ver = str(self._ansys_version) if self._ansys_version is not None else ""
+        ver = self._ansys_version_str if self._ansys_version is not None else ""
 
         if pathname.startswith(self._media_url):
             source_file = self._media_dir / pathname.replace(self._media_url, "", 1)
@@ -434,7 +453,7 @@ class ServerlessReportExporter:
         """
         custom_static = (self._static_url or "").strip()
         custom_media = (self._media_url or "").strip()
-        ver = str(self._ansys_version) if self._ansys_version is not None else ""
+        ver = self._ansys_version_str if self._ansys_version is not None else ""
 
         while True:
             try:
@@ -477,7 +496,7 @@ class ServerlessReportExporter:
         Adjust hard-coded viewer paths for offline export, honoring custom self._static_url.
         Mirrors legacy behavior but replaces the '/static/' prefix with self._static_url.
         """
-        ver = str(self._ansys_version) if self._ansys_version is not None else ""
+        ver = self._ansys_version_str if self._ansys_version is not None else ""
         if filename.endswith("ANSYSViewer_min.js"):
             s = data.decode("utf-8")
             # Replace "<static>/website/images/" with dynamic base to ./media/
@@ -526,23 +545,5 @@ class ServerlessReportExporter:
         """Creates the necessary directory structure in the output location."""
         self._output_dir.mkdir(parents=True, exist_ok=True)
 
-        dirs_to_create = [
-            # MathJax (partial structure mirrored; files will ensure subfolders exist)
-            "media/config",
-            "media/extensions/TeX",
-            "media/jax/output/SVG/fonts/TeX/Main/Regular",
-            "media/jax/output/SVG/fonts/TeX/Size1/Regular",
-            "media/jax/element/mml",
-            "media/jax/input/TeX",
-            "media/jax/input/MathML",
-            "media/jax/input/AsciiMath",
-            "media/images",
-            "webfonts",
-            # Viewer
-            f"ansys{self._ansys_version}/nexus/images",
-            f"ansys{self._ansys_version}/nexus/utils",
-            f"ansys{self._ansys_version}/nexus/threejs/libs/draco/gltf",
-            f"ansys{self._ansys_version}/nexus/novnc/vendor/jQuery-contextMenu",
-        ]
-        for d in dirs_to_create:
-            (self._output_dir / d).mkdir(parents=True, exist_ok=True)
+        for rel_dir in sorted(self._required_dirs):
+            (self._output_dir / rel_dir).mkdir(parents=True, exist_ok=True)
