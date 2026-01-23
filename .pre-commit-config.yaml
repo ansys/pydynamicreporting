@@ -29,7 +29,7 @@ repos:
 
   - id: ruff-check
     name: ruff-check
-    entry: ruff check
+    entry: ruff check --fix
     language: system
     types: [python]
 
