@@ -31,9 +31,10 @@ wheels = [
 
 [[package]]
 name = "ansys-dpf-core"
-version = "0.15.0"
+version = "0.16.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
+    { name = "ansys-tools-common" },
     { name = "grpcio" },
     { name = "importlib-metadata" },
     { name = "numpy", version = "1.26.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
@@ -45,10 +46,10 @@ dependencies = [
     { name = "tqdm" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/30/8f/81106e78421c6c7c2af9b3f3b59ed17de7abd24ec6e868dfa506375a68f8/ansys_dpf_core-0.15.0-py3-none-any.whl", hash = "sha256:afdf9cd52efd783b56e8493ea4105b481bb5ef8df5506b94d3783dc0e7e8ec8f", size = 2800496, upload-time = "2025-12-19T17:48:45.664Z" },
-    { url = "https://files.pythonhosted.org/packages/e9/87/816d06cfaa7f4d7ba1907b720b17dc49c41a57ea34a139f6925a34fdbf4d/ansys_dpf_core-0.15.0-py3-none-manylinux1_x86_64.whl", hash = "sha256:c7e5400ec7456c1a37562e393d9b90af260aeb14a4c49378fbaa53e11ef3b0e1", size = 12363225, upload-time = "2025-12-19T17:48:47.275Z" },
-    { url = "https://files.pythonhosted.org/packages/ca/e9/020c4c7162c63368b592f951e64cc03bf477f5783882d5cc7dc7799e82e4/ansys_dpf_core-0.15.0-py3-none-manylinux_2_17_x86_64.whl", hash = "sha256:57df5a01725eccccf59366b610a41901f4c735d99d8f318405f295feb438ddd8", size = 12363228, upload-time = "2025-12-19T17:48:49.023Z" },
-    { url = "https://files.pythonhosted.org/packages/d5/86/16aad1b38395d1ce8d123eeb9a96601f0d71f495fbe2099e5c0d6421a1e6/ansys_dpf_core-0.15.0-py3-none-win_amd64.whl", hash = "sha256:9042aaeae149bfff824f4ede0c3942d84654028d73f03fe1bc5e207efcbbc6dd", size = 8413647, upload-time = "2025-12-19T17:48:51.071Z" },
+    { url = "https://files.pythonhosted.org/packages/b6/8a/6a0f03dc482fecfae2d8a9fce14c592c1d6de34c7bdc9dc9b2658bcc283a/ansys_dpf_core-0.16.0-py3-none-any.whl", hash = "sha256:464e6762f5eca8a598267aaeafcaba625e8f9b44da6928a3442a9ea9b9fc9c55", size = 2903008, upload-time = "2026-04-14T17:27:22.713Z" },
+    { url = "https://files.pythonhosted.org/packages/9d/38/ec8ff4e0bb06cdd29ee2df613231b7b70c4903141a32bcdb88a30cbb22cb/ansys_dpf_core-0.16.0-py3-none-manylinux1_x86_64.whl", hash = "sha256:ecfcb7ddbad0914195c109be2ffd566b66d5b0e0d5f18a516d2be5f2cbe54cad", size = 12477260, upload-time = "2026-04-14T17:27:25Z" },
+    { url = "https://files.pythonhosted.org/packages/60/cb/468dfc2c50e093356d6323079c2ce2f2b5b5816fe5750a6efd27b8d148e7/ansys_dpf_core-0.16.0-py3-none-manylinux_2_17_x86_64.whl", hash = "sha256:0416ddf22aca0b40388a6c0482322ea9fb623f58569c0da8a6da5429a8d1400f", size = 12477263, upload-time = "2026-04-14T17:27:27.119Z" },
+    { url = "https://files.pythonhosted.org/packages/ab/49/6237ad0192ec69dcb8aa0268f936a421f45e8dd23bc2d6d1d7f7392b8bbc/ansys_dpf_core-0.16.0-py3-none-win_amd64.whl", hash = "sha256:a9d62f75ad0f40c2952465209895d3f40ccf10138947526abfc55abbd871b527", size = 8526683, upload-time = "2026-04-14T17:27:29.626Z" },
 ]
 
 [[package]]
@@ -113,7 +114,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "ansys-dpf-core", marker = "extra == 'test'", specifier = "==0.15.0" },
+    { name = "ansys-dpf-core", marker = "extra == 'test'", specifier = "==0.16.0" },
     { name = "ansys-sphinx-theme", marker = "extra == 'doc'" },
     { name = "bleach", specifier = ">=6.2.0" },
     { name = "codespell", marker = "extra == 'dev'" },
@@ -142,7 +143,7 @@ requires-dist = [
     { name = "python-dateutil", specifier = ">=2.8.0" },
     { name = "python-pptx", specifier = ">=1.0.2,<2.0.0" },
     { name = "pytz", specifier = ">=2021.3" },
-    { name = "pyvista", marker = "extra == 'test'", specifier = "==0.47.1" },
+    { name = "pyvista", marker = "extra == 'test'", specifier = "==0.48.0" },
     { name = "qtpy", specifier = ">=2.4.3,<2.5.0" },
     { name = "requests", specifier = ">=2.32" },
     { name = "ruff", marker = "extra == 'dev'" },
@@ -176,6 +177,22 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/7b/bc/756f3247fb35109ce44a6515fe0c21ac3cab29cc7889d88626b26440acdf/ansys_sphinx_theme-1.7.2.tar.gz", hash = "sha256:849768cfac9c1c32bf4211de99db9c3f82535b607ac6813b76040cd0d78f78c4", size = 1011160, upload-time = "2026-03-02T15:57:56.977Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/da/87/c238d338e1a3feed8242ed06a62362452b1363a9f094c06b5ea5365b1e91/ansys_sphinx_theme-1.7.2-py3-none-any.whl", hash = "sha256:9cf2aba62eede436b3ef4431dd9e20d22eb3601150ee5daa68977a98a212126c", size = 1607116, upload-time = "2026-03-02T15:57:54.896Z" },
+]
+
+[[package]]
+name = "ansys-tools-common"
+version = "0.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "click" },
+    { name = "platformdirs" },
+    { name = "requests" },
+    { name = "scooby" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/c1/2b/a8c625d424b5b933b6d27a325c1e4f4632bc7e2276204722058f65f7ab32/ansys_tools_common-0.5.0.tar.gz", hash = "sha256:2dd98e6fcb4a0ceb7e118b394575bffbd9c7b7dbcfc6d56ffdd03de79ce3145a", size = 323011, upload-time = "2026-03-17T09:48:41.562Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/82/ba/81800ad31d57df6245ca6a9f63aaf39a649e3417a1a1f81d7572cb520765/ansys_tools_common-0.5.0-py3-none-any.whl", hash = "sha256:07f537d3095a731a6f9fd8909940ab1da2a4a108dedf52cd91596e28c685b5a1", size = 86936, upload-time = "2026-03-17T09:48:39.765Z" },
 ]
 
 [[package]]
@@ -2625,7 +2642,7 @@ wheels = [
 
 [[package]]
 name = "pyvista"
-version = "0.47.1"
+version = "0.48.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cyclopts" },
@@ -2638,9 +2655,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "vtk" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0e/ab/4813c71ac41b6691f16f658a9432ffe6d536a1f55d79c193c5c073eb370e/pyvista-0.47.1.tar.gz", hash = "sha256:2d517aeb0e76ea29d7a21ad95237c03ea0b45257d87d0bd88987b49965d1f1a3", size = 2463080, upload-time = "2026-02-23T07:07:11.324Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/80/24/a8bf4deb6521d4a26bdfe1262e2e942aaf49b866f8dc8395702d789e5089/pyvista-0.48.0.tar.gz", hash = "sha256:317c1590fce0d3777c34d7c2b4686dc52701a2ba03ab0a312bbd0bdae03f0d42", size = 2580723, upload-time = "2026-05-02T22:49:01.23Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/84/52/a98dea948d9782b80e8e60804097fee7f7bd8fed92c9d4f0c657e4c3a6f8/pyvista-0.47.1-py3-none-any.whl", hash = "sha256:eb8cee6b6246c41f1a9d2d07e662ec7d0192ea5cf585d64ebf1266774258df59", size = 2508384, upload-time = "2026-02-23T07:07:09.069Z" },
+    { url = "https://files.pythonhosted.org/packages/a5/e8/d057b011aee8df7fdb00e5e8f777cea160f2e97f65796bff7c81b85e398d/pyvista-0.48.0-py3-none-any.whl", hash = "sha256:cb6fe80d4a1a7e9ef512b9b555d8b16355ea97b07799fc4f73f2897ca0109e09", size = 2628237, upload-time = "2026-05-02T22:48:58.867Z" },
 ]
 
 [[package]]
@@ -2746,7 +2763,7 @@ wheels = [
 
 [[package]]
 name = "requests"
-version = "2.33.1"
+version = "2.34.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "certifi" },
@@ -2754,9 +2771,9 @@ dependencies = [
     { name = "idna" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5f/a4/98b9c7c6428a668bf7e42ebb7c79d576a1c3c1e3ae2d47e674b468388871/requests-2.33.1.tar.gz", hash = "sha256:18817f8c57c6263968bc123d237e3b8b08ac046f5456bd1e307ee8f4250d3517", size = 134120, upload-time = "2026-03-30T16:09:15.531Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ac/c3/e2a2b89f2d3e2179abd6d00ebd70bff6273f37fb3e0cc209f48b39d00cbf/requests-2.34.2.tar.gz", hash = "sha256:f288924cae4e29463698d6d60bc6a4da69c89185ad1e0bcc4104f584e960b9ed", size = 142856, upload-time = "2026-05-14T19:25:27.735Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d7/8e/7540e8a2036f79a125c1d2ebadf69ed7901608859186c856fa0388ef4197/requests-2.33.1-py3-none-any.whl", hash = "sha256:4e6d1ef462f3626a1f0a0a9c42dd93c63bad33f9f1c1937509b8c5c8718ab56a", size = 64947, upload-time = "2026-03-30T16:09:13.83Z" },
+    { url = "https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl", hash = "sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0", size = 73075, upload-time = "2026-05-14T19:25:26.443Z" },
 ]
 
 [[package]]
@@ -3425,11 +3442,11 @@ wheels = [
 
 [[package]]
 name = "urllib3"
-version = "2.6.3"
+version = "2.7.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/c7/24/5f1b3bdffd70275f6661c76461e25f024d5a38a46f04aaca912426a2b1d3/urllib3-2.6.3.tar.gz", hash = "sha256:1b62b6884944a57dbe321509ab94fd4d3b307075e0c2eae991ac71ee15ad38ed", size = 435556, upload-time = "2026-01-07T16:24:43.925Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/53/0c/06f8b233b8fd13b9e5ee11424ef85419ba0d8ba0b3138bf360be2ff56953/urllib3-2.7.0.tar.gz", hash = "sha256:231e0ec3b63ceb14667c67be60f2f2c40a518cb38b03af60abc813da26505f4c", size = 433602, upload-time = "2026-05-07T16:13:18.596Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/39/08/aaaad47bc4e9dc8c725e68f9d04865dbcb2052843ff09c97b08904852d84/urllib3-2.6.3-py3-none-any.whl", hash = "sha256:bf272323e553dfb2e87d9bfd225ca7b0f467b919d7bbd355436d3fd37cb0acd4", size = 131584, upload-time = "2026-01-07T16:24:42.685Z" },
+    { url = "https://files.pythonhosted.org/packages/7f/3e/5db95bcf282c52709639744ca2a8b149baccf648e39c8cc87553df9eae0c/urllib3-2.7.0-py3-none-any.whl", hash = "sha256:9fb4c81ebbb1ce9531cce37674bbc6f1360472bc18ca9a553ede278ef7276897", size = 131087, upload-time = "2026-05-07T16:13:17.151Z" },
 ]
 
 [[package]]
