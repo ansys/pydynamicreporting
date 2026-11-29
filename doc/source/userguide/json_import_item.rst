@@ -5,31 +5,20 @@ JSON item import
 
 .. warning::
 
-   **Beta.** JSON item import is a beta feature. The schema and the Python
-   API may change in a future release, and a breaking change to the document
-   format will raise the ``schema_version`` major. Pin the version you
-   validate against, and report anything that surprises you.
+   **Beta.** The format and the Python API may change in a future release. A
+   breaking change to the format raises the major number of ``schema_version``.
 
-PyDynamicReporting can create report items from a single JSON document. The
-same document imports identically through
+PyDynamicReporting can create report items from one JSON document. The same
+document works with
 :func:`Service.import_items_from_json<ansys.dynamicreporting.core.Service.import_items_from_json>`
-(server mode) and
+(service mode) and
 :func:`ADR.import_items_from_json<ansys.dynamicreporting.core.serverless.ADR.import_items_from_json>`
 (serverless mode).
 
-This is useful when a producing application already knows what it wants to
-report and simply needs to hand that description to ADR.
-
-This page is a task-oriented introduction. For the complete field-by-field
-contract, see :doc:`json_import_item_schema`.
-
-.. note::
-
-   Report structure is out of scope for this contract. Import report
-   templates with
-   :func:`Service.load_templates<ansys.dynamicreporting.core.Service.load_templates>`
-   or
-   :func:`ADR.load_templates_from_file<ansys.dynamicreporting.core.serverless.ADR.load_templates_from_file>`.
+This import creates items only. To import report templates, use
+:func:`Service.load_templates<ansys.dynamicreporting.core.Service.load_templates>`
+or
+:func:`ADR.load_templates_from_file<ansys.dynamicreporting.core.serverless.ADR.load_templates_from_file>`.
 
 Quick start
 -----------
@@ -40,19 +29,18 @@ Write a document:
 
    {
      "schema_version": "1.0",
-     "app_id": "adr-mechanical",
-     "tags": [{ "report": "thermal_run_42" }],
+     "application": "thermal_solver",
      "items": [
        {
-         "item_type": "text",
+         "type": "string",
          "name": "Summary",
-         "tags": [{ "section": "intro" }],
-         "value": "Simulation completed successfully."
+         "tags": "section=intro",
+         "content": "Simulation completed successfully."
        },
        {
-         "item_type": "image",
+         "type": "image",
          "name": "Contour",
-         "path": "contour.png"
+         "content": "contour.png"
        }
      ]
    }
@@ -66,10 +54,10 @@ Then import it:
    adr_service = adr.Service(ansys_installation=r"C:\Program Files\ANSYS Inc\v261")
    adr_service.connect(url="http://localhost:8010")
 
-   result = adr_service.import_items_from_json(r"D:\runs\42\report.json")
-   print(result.items_saved, result.ok)
+   count = adr_service.import_items_from_json(r"D:\runs\42\report.json")
+   print(f"Imported {count} items")
 
-The serverless call is identical:
+In serverless mode, the call is the same:
 
 .. code:: python
 
@@ -80,160 +68,155 @@ The serverless call is identical:
    )
    adr_obj.setup()
 
-   result = adr_obj.import_items_from_json(r"D:\runs\42\report.json")
+   count = adr_obj.import_items_from_json(r"D:\runs\42\report.json")
 
-If the document is already in memory, for example built by your own code, pass
-the dictionary to the same method. There is no file to resolve relative media
-paths against, so they resolve against the current working directory. Use
-absolute media paths in that case:
+You can also pass a document that is already in memory as a dictionary. A
+dictionary has no folder, so relative file paths are read from the current
+working directory. Use absolute paths in that case:
 
 .. code:: python
 
-   result = adr_obj.import_items_from_json(document)
+   count = adr_obj.import_items_from_json(document)
 
-The document envelope
----------------------
+The document
+------------
 
-======================  ========  ===========================================
-Field                   Required  Description
-======================  ========  ===========================================
-``schema_version``      no        ``"1.MINOR"``. Defaults to ``"1.0"``.
-``app_id``              **yes**   Names the producing application.
-``tags``                no        Merged into every item.
-``items``               no        Report items to create.
-======================  ========  ===========================================
+==================  ========  ==================================================
+Key                 Required  Description
+==================  ========  ==================================================
+``schema_version``  no        Format version, such as ``"1.0"``. Defaults to
+                              ``"1.0"``.
+``application``     no        Name of the program that produced the data. Up to
+                              40 characters.
+``items``           yes       The items to create. Can be an empty list.
+==================  ========  ==================================================
 
-Item types
-----------
+If you set ``application``, all items from the document go into a new session
+with that application name. You can then find them in a report with a filter
+such as ``A|s_app|cont|thermal_solver;``.
 
-Every item carries ``item_type``, ``name``, and optionally ``tags``,
-``source``, and ``sequence``.
+Items
+-----
 
-=================  ===============================  ========================
-``item_type``      Payload fields                   Created as
-=================  ===============================  ========================
-``text``           ``value``                        ``String``
-``html``           ``value``                        ``HTML``
-``table``          ``array``                        ``Table``
-``tree``           ``nodes``                        ``Tree``
-``image``          ``path``                         ``Image``
-``animation``      ``path``                         ``Animation``
-``scene``          ``path``                         ``Scene``
-``file``           ``path``                         ``File``
-=================  ===============================  ========================
+Every item has these keys:
 
-Media paths may be absolute, or relative to the directory containing the JSON
-document.
+============  ========  ======================================================
+Key           Required  Description
+============  ========  ======================================================
+``type``      yes       One of the item types below.
+``name``      yes       Item name.
+``content``   yes       The item content. Its form depends on the type.
+``source``    no        Where the item came from. Defaults to
+                        ``"json_import"``.
+``sequence``  no        A number used to order items. Defaults to ``0``.
+``tags``      no        ADR tags, such as ``"section=intro run=42"``.
+============  ========  ======================================================
 
-Media files must use an extension that both backends accept: ``image`` takes
-``.png``, ``.jpg``, ``.tif``, or ``.tiff``; ``animation`` takes ``.mp4``;
-``scene`` takes the 3D formats listed in :doc:`json_import_item_schema`; ``file``
-takes any extension.
+==========  ===================================================================
+``type``    ``content``
+==========  ===================================================================
+``string``  Text.
+``html``    HTML text.
+``table``   The table data. See `Tables`_.
+``tree``    A list of tree nodes. See `Trees`_.
+``image``   Path to a ``.png``, ``.jpg``, ``.jpeg``, ``.tif``, or ``.tiff`` file.
+``anim``    Path to an ``.mp4`` file.
+``scene``   Path to a 3D file, such as ``.stl``, ``.ply``, ``.avz``, or ``.glb``.
+``file``    Path to any file.
+==========  ===================================================================
 
-Text and HTML ``value`` payloads are passed to the existing backend validators.
-Missing, null, or non-string values are per-item failures. Serverless HTML
-requires at least one HTML tag; REST accepts any valid UTF-8 string.
+File paths can be absolute, or relative to the folder that holds the JSON file.
+Only import documents you trust: paths can point anywhere on your computer.
+
+In serverless mode, ``html`` content must contain at least one HTML tag.
 
 Tables
 ------
 
-Tables use the ADR table format and are passed to ADR unchanged. ``array`` holds
-one inner array per row label, so each series, such as all ``time`` values,
-is one inner array.
+A table's ``content`` holds the data in ``array`` and, optionally, its number
+format in ``dtype``. Each inner list of ``array`` is one row, and one row is one
+series, such as all the ``time`` values. ``dtype`` is ``"f8"`` (the default)
+for numbers or ``"S"`` for text.
 
 .. code:: json
 
    {
-     "item_type": "table",
+     "type": "table",
      "name": "Probe Table",
-     "array": [[0.0, 1.0], [300.1, 320.5], [290.0, 295.2]],
+     "content": {
+       "array": [[0.0, 1.0], [300.1, 320.5], [290.0, 295.2]],
+       "dtype": "f8"
+     },
      "labels_row": ["time", "T_max", "T_min"],
      "xaxis": "time",
      "yaxis": ["T_max", "T_min"],
      "plot": "line"
    }
 
-``dtype`` selects how the array is stored: ``"f8"`` (the default) for numbers
-or ``"S"`` for text. A table also accepts every ADR table property, such as
-``labels_row``, ``labels_column``, ``xaxis``, ``yaxis``, ``plot``, ``format``,
-``title``, ``rowlbls``, and ``collbls``.
+Tables also accept the ADR table properties as extra keys next to
+``content``, such as ``labels_row``, ``labels_column``, ``xaxis``, ``yaxis``,
+``plot``, ``format``, and ``title``. Other item types ignore these keys.
 
 Trees
 -----
 
+A tree's ``content`` is a list of nodes. Each node has a ``key``, a ``name``,
+and a ``value``, and can have ``children``, a list of more nodes.
+
 .. code:: json
 
    {
-     "item_type": "tree",
+     "type": "tree",
      "name": "Mesh",
-     "nodes": [
+     "content": [
        {
          "key": "assembly",
          "name": "Assembly",
          "value": null,
-         "state": "expanded",
          "children": [
-           { "key": "part", "name": "Part A", "value": 1204 },
-           { "key": "part", "name": "Part B", "value": 876 }
+           {"key": "part", "name": "Part A", "value": 1204},
+           {"key": "part", "name": "Part B", "value": 876}
          ]
        }
      ]
    }
 
-Nodes use the ADR tree format and are passed to ADR unchanged. Each node
-requires ``key``, ``name``, and ``value``. The ``key`` is a hidden entity type
-label, so it can repeat. A node can also have ``children`` and the optional
-``state`` and ``header`` display hints.
+If the import fails
+-------------------
 
-Error handling
---------------
-
-Contract violations raise ``ImportItemValidationError``, which reports **every**
-problem found in one pass, each with its location. It and
-``ImportItemVersionError`` derive from ``ADRItemImportError`` and are importable
-from ``ansys.dynamicreporting.core.exceptions`` with the other ADR exceptions:
-
-.. code:: python
-
-   from ansys.dynamicreporting.core.exceptions import ImportItemValidationError
+If anything in the document is wrong, nothing is imported and
+``JSONImportError`` is raised. Its message lists every problem, with the
+position and name of each item:
 
 .. code:: text
 
-   The ADR import item json document is not valid : 3 problems found
-     app_id: is required
-     items[0].name: is required
-     items[2].item_type: expected one of ['text', 'html', ...], got 'spreadsheet'
+   The JSON import failed : 2 problems found:
+   items[1] ('Notes'): 'type' must be one of ['anim', 'file', ...], got 'text'
+   items[3] ('Probe'): 'content' is required
 
-Per-item failures during creation are governed by ``on_error``:
+If the items can't be saved, for example because the database or server is
+unavailable, the import also raises ``JSONImportError`` and tries to remove
+anything it already saved. In rare cases, such as losing the connection during
+that cleanup, some items can remain.
+
+A missing or unreadable file raises ``InvalidPath``. In service mode, calling
+the import before connecting raises ``ConnectionToServiceError``.
 
 .. code:: python
 
-   result = adr_service.import_items_from_json("report.json", on_error="collect")
-   for failure in result.failures:
-       print(failure.name, failure.item_type, failure.error)
+   from ansys.dynamicreporting.core.exceptions import JSONImportError
 
-``"collect"`` (the default) records failures and continues; ``"raise"`` stops at
-the first one.
+Keys that the format doesn't know are ignored, and a warning is logged.
 
-Unknown keys are logged as warnings and ignored, so a newer producer can talk
-to an older client.
+Importing again
+---------------
+
+Each import creates new items. Importing the same document twice creates
+every item twice.
 
 Versioning
 ----------
 
-``schema_version`` is ``MAJOR.MINOR``. This release reads major ``1``: any
-``1.<minor>`` is accepted, and any other major or a malformed version is
-rejected with ``ImportItemVersionError``.
-
-While the feature is in beta, the shipped version stays at ``1.0``. Treat a
-major bump as the signal that the format changed incompatibly.
-
-Format reference
-----------------
-
-:doc:`json_import_item_schema` summarizes the validation rules.
-
-A complete working document that exercises every item type lives at
-``tests/test_data/adr_import/canonical_report.json``. It is the easiest
-starting point to copy, and a unit test validates it on every run, so it
-cannot fall out of step with the importer.
+``schema_version`` has the form ``"1.<minor>"``. This release reads any version
+that starts with ``1``. A different major number means the format changed in a
+way this release can't read, and the import fails.

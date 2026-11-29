@@ -26,22 +26,20 @@
 Import report items from a JSON document
 ========================================
 
-Build an ADR import document in memory, write it to disk, and import it with
+Build a JSON document, write it to disk, and import it with
 :func:`Service.import_items_from_json<ansys.dynamicreporting.core.Service.import_items_from_json>`.
 
-The same document imports unchanged through
-:func:`ADR.import_items_from_json<ansys.dynamicreporting.core.serverless.ADR.import_items_from_json>`
-in serverless mode.
+The same document works in serverless mode with
+:func:`ADR.import_items_from_json<ansys.dynamicreporting.core.serverless.ADR.import_items_from_json>`.
 
 .. warning::
 
-   **Beta.** JSON item import is a beta feature. The schema and the Python
-   API may change in a future release.
+   **Beta.** The format and the Python API may change in a future release.
 
 .. note::
 
-   Report structure is out of scope for this document format. See
-   :ref:`ref_create_report_templates` for creating report templates.
+   This import creates items only. See :ref:`ref_create_report_templates`
+   for creating report templates.
 
 .. note::
 
@@ -52,9 +50,8 @@ in serverless mode.
 ###############################################################################
 # Build the document
 # ------------------
-# ``app_id`` names the producing application and groups the imported content.
-# Document-level tags are merged into every item, which is what report
-# templates later filter on.
+# ``application`` names the program that produced the data. All items from
+# this document go into one session with that name.
 
 import json
 from pathlib import Path
@@ -63,36 +60,38 @@ import ansys.dynamicreporting.core as adr
 
 document = {
     "schema_version": "1.0",
-    "app_id": "thermal-run-42",
-    "tags": [{"report": "thermal_run_42"}],
+    "application": "thermal_solver",
     "items": [
         {
-            "item_type": "text",
+            "type": "string",
             "name": "Summary",
-            "tags": [{"section": "intro"}],
-            "value": "Simulation completed successfully.",
+            "tags": "section=intro",
+            "content": "Simulation completed successfully.",
         },
         {
-            "item_type": "html",
+            "type": "html",
             "name": "Notes",
-            "tags": [{"section": "intro"}],
-            "value": "<p>All results within range.</p>",
+            "tags": "section=intro",
+            "content": "<p>All results within range.</p>",
         },
         {
-            "item_type": "table",
+            "type": "table",
             "name": "Probe Table",
-            "tags": [{"section": "results"}],
-            "array": [[0.0, 1.0], [300.1, 320.5], [290.0, 295.2]],
+            "tags": "section=results",
+            "content": {
+                "array": [[0.0, 1.0], [300.1, 320.5], [290.0, 295.2]],
+                "dtype": "f8",
+            },
             "labels_row": ["time", "T_max", "T_min"],
             "xaxis": "time",
             "yaxis": ["T_max", "T_min"],
             "plot": "line",
         },
         {
-            "item_type": "tree",
+            "type": "tree",
             "name": "Mesh",
-            "tags": [{"section": "results"}],
-            "nodes": [
+            "tags": "section=results",
+            "content": [
                 {
                     "key": "assembly",
                     "name": "Assembly",
@@ -108,10 +107,10 @@ document = {
 }
 
 ###############################################################################
-# Write it next to the media it references
-# ----------------------------------------
-# Relative media paths resolve against the directory holding the document, so
-# keeping the JSON beside its images keeps the document portable.
+# Write it to a file
+# ------------------
+# Relative file paths in a document are read from the folder that holds the
+# JSON file, so keep the JSON next to any images it uses.
 
 run_directory = Path("thermal_run_42")
 run_directory.mkdir(exist_ok=True)
@@ -122,26 +121,13 @@ document_path.write_text(json.dumps(document, indent=2), encoding="utf-8")
 ###############################################################################
 # Import it
 # ---------
-# ``on_error="collect"`` is the default: every item is attempted and any
-# failures are reported on the result rather than raised.
+# The import returns the number of items it created.
 
 adr_service = adr.Service(ansys_installation=r"C:\Program Files\ANSYS Inc\v261")
 adr_service.connect(url="http://localhost:8010")
 
-result = adr_service.import_items_from_json(document_path)
-
-###############################################################################
-# Inspect the result
-# ------------------
-# ``failures`` is empty on a clean import; ``ok`` is the same check.
-
-print(f"schema version:    {result.schema_version}")
-print(f"app id:            {result.app_id}")
-print(f"items saved:       {result.items_saved}")
-print(f"clean import:      {result.ok}")
-
-for failure in result.failures:
-    print(f"  failed: {failure.name} ({failure.item_type}): {failure.error}")
+count = adr_service.import_items_from_json(document_path)
+print(f"Imported {count} items")
 
 ###############################################################################
 # View the report
