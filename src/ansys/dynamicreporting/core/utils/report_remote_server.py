@@ -1552,19 +1552,26 @@ class Server:
         return len(items)
 
     def _remove_imported(self, objects: list, logger: logging.Logger) -> None:
-        """Best-effort removal of a failed JSON import. Logs a warning if it fails."""
-        try:
-            status = self.del_objects(objects)
-            # 404 means an object never reached the server, which needs no cleanup.
-            if status in (requests.codes.ok, requests.codes.not_found):
-                failure = None
-            else:
-                failure = f"HTTP {status}"
-        except Exception as exc:
-            # Never let a cleanup error hide the error that caused the cleanup.
-            failure = exc
-        if failure is not None:
-            logger.warning("Could not remove the partially imported items: %s", failure)
+        """Best-effort removal of a failed JSON import. Logs a warning for each failure.
+
+        Objects are removed in reverse push order, so items go before the session
+        they point to.
+        """
+        for obj in reversed(objects):
+            # One object at a time: del_objects reports only the last failure of a batch.
+            try:
+                status = self.del_objects([obj])
+            except Exception as exc:
+                # Never let a cleanup error hide the error that caused the cleanup.
+                status = exc
+            # 404 means the object never reached the server, which needs no cleanup.
+            if status not in (requests.codes.ok, requests.codes.not_found):
+                logger.warning(
+                    "Could not remove %s %s from the partial import: %s",
+                    type(obj).__name__,
+                    obj.guid,
+                    status,
+                )
 
     def _build_template_data(self, guid, templates_data, templates, template_guid_id_map):
         curr_template = None

@@ -32,13 +32,14 @@ import json
 import logging
 from pathlib import Path
 import shutil
+from unittest.mock import MagicMock
 
 import pytest
 import requests
 
 from ansys.dynamicreporting.core.exceptions import InvalidPath, JSONImportError
 from ansys.dynamicreporting.core.utils import report_objects
-from ansys.dynamicreporting.core.utils.exceptions import PermissionDenied
+from ansys.dynamicreporting.core.utils.exceptions import BadRequestError, PermissionDenied
 
 TEST_DATA = Path(__file__).parents[1] / "test_data"
 PACKAGE_LOGGER = "ansys.dynamicreporting.core"
@@ -221,7 +222,8 @@ def test_a_rejected_push_removes_what_was_sent(rest_server):
         rest_server.import_items_from_json(_document(_string(), application="thermal_solver"))
 
     sent = rest_server.put_objects.call_args.args[0]
-    rest_server.del_objects.assert_called_once_with(sent)
+    removed = [call.args[0][0] for call in rest_server.del_objects.call_args_list]
+    assert {obj.guid for obj in removed} == {obj.guid for obj in sent}
 
 
 @pytest.mark.unit
@@ -234,6 +236,51 @@ def test_a_failed_cleanup_is_logged_and_the_push_error_still_raised(rest_server,
             rest_server.import_items_from_json(_document(_string()))
 
     assert "connection lost" in caplog.text
+
+
+@pytest.mark.unit
+def test_cleanup_removes_the_items_before_their_session(rest_server, caplog):
+    rest_server.put_objects.return_value = requests.codes.server_error
+    removed = []
+
+    def delete(objects):
+        (obj,) = objects
+        # Like a server that refuses to delete a session that still has items.
+        if isinstance(obj, report_objects.SessionREST) and len(removed) < 2:
+            raise BadRequestError("the session still has items")
+        removed.append(obj)
+        return requests.codes.ok
+
+    rest_server.del_objects.side_effect = delete
+    document = _document(_string(), _string("second"), application="thermal_solver")
+
+    with caplog.at_level(logging.WARNING, logger=PACKAGE_LOGGER):
+        with pytest.raises(JSONImportError):
+            rest_server.import_items_from_json(document)
+
+    session, first, second = rest_server.put_objects.call_args.args[0]
+    assert removed == [second, first, session]
+    assert "Could not remove" not in caplog.text
+
+
+@pytest.mark.unit
+def test_every_failed_removal_is_logged(rest_server, caplog):
+    rest_server.put_objects.return_value = requests.codes.server_error
+    # Use the real del_objects, so only the HTTP DELETE requests are stubbed. It
+    # reports only the last failure of a batch, which here would be the 404.
+    del rest_server.del_objects
+    rest_server.cur_url = "http://adr.test"
+    responses = iter([MagicMock(status_code=500), MagicMock(status_code=404)])
+    rest_server._http_session = MagicMock()
+    rest_server._http_session.delete.side_effect = lambda *args, **kwargs: next(responses)
+
+    with caplog.at_level(logging.WARNING, logger=PACKAGE_LOGGER):
+        with pytest.raises(JSONImportError):
+            rest_server.import_items_from_json(_document(_string(), _string("second")))
+
+    warnings = [r.getMessage() for r in caplog.records if "Could not remove" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "500" in warnings[0]
 
 
 @pytest.mark.unit
