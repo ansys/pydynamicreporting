@@ -66,7 +66,7 @@ REPORT_TYPES = LAYOUT_TYPES + GENERATOR_TYPES
 # Lowercase file extensions accepted for media item payloads, shared by the
 # serverless validators, the REST payload setters, and the JSON item import.
 ENHANCED_IMAGE_EXTENSIONS = ("tif", "tiff")
-IMAGE_EXTENSIONS = ("png", "jpg") + ENHANCED_IMAGE_EXTENSIONS
+IMAGE_EXTENSIONS = ("png", "jpg", "jpeg") + ENHANCED_IMAGE_EXTENSIONS
 ANIMATION_EXTENSIONS = ("mp4",)
 SCENE_EXTENSIONS = ("stl", "ply", "csf", "avz", "scdoc", "scdocx", "dsco", "glb", "obj")
 

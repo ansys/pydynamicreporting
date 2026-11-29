@@ -45,7 +45,7 @@ import pytz
 
 from . import extremely_ugly_hacks, report_utils
 from ..common_utils import check_dictionary_for_html
-from ..constants import ANIMATION_EXTENSIONS, SCENE_EXTENSIONS
+from ..constants import ANIMATION_EXTENSIONS, IMAGE_EXTENSIONS, SCENE_EXTENSIONS
 from ..exceptions import TemplateDoesNotExist, TemplateReorderOutOfBounds
 from .encoders import PayloaddataEncoder
 
@@ -1345,6 +1345,14 @@ class ItemREST(BaseRESTObject):
         return value
 
     def set_payload_image(self, img):
+        if isinstance(img, str):
+            # A file path: check it like the other file setters, then read it.
+            self.validate_file(img, "image file", list(IMAGE_EXTENSIONS))
+            if img.lower().endswith(".png"):
+                with open(img, "rb") as handle:
+                    img = handle.read()
+            else:
+                img = report_utils.PIL_image_to_data(img)["file_data"]
         if _load_qt():  # pragma: no cover
             if isinstance(img, QtGui.QImage):
                 tmpimg = img
