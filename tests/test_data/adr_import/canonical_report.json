@@ -1,67 +1,46 @@
 {
   "schema_version": "1.0",
-  "app_id": "adr-mechanical",
-  "tags": [{ "report": "thermal_run_42" }],
+  "application": "thermal_solver",
   "items": [
     {
-      "item_type": "text",
+      "type": "string",
       "name": "Summary",
-      "tags": [{ "section": "intro" }],
-      "source": "adr-mechanical",
-      "sequence": 0,
-      "value": "Simulation completed successfully."
+      "tags": "section=intro",
+      "source": "cli_app_json_import",
+      "sequence": 1,
+      "content": "Simulation completed successfully."
     },
     {
-      "item_type": "html",
+      "type": "html",
       "name": "Notes",
-      "tags": [{ "section": "intro" }],
-      "value": "<p>All results within range.</p>"
+      "tags": "section=intro",
+      "content": "<p>All results within range.</p>"
     },
     {
-      "item_type": "image",
-      "name": "Contour",
-      "tags": [{ "section": "results" }],
-      "path": "media/contour.png"
-    },
-    {
-      "item_type": "animation",
-      "name": "Transient",
-      "tags": [{ "section": "results" }],
-      "path": "media/transient.mp4"
-    },
-    {
-      "item_type": "scene",
-      "name": "Assembly View",
-      "tags": [{ "section": "results" }],
-      "path": "media/assembly.avz"
-    },
-    {
-      "item_type": "file",
-      "name": "Solver Log",
-      "tags": [{ "section": "appendix" }],
-      "path": "media/solver.log"
-    },
-    {
-      "item_type": "table",
+      "type": "table",
       "name": "Probe Table",
-      "tags": [{ "section": "results" }],
-      "array": [
-        [0.0, 1.0, 2.0],
-        [300.1, 320.5, 318.7],
-        [290.0, 295.2, 294.1]
-      ],
-      "dtype": "f8",
+      "tags": "section=results",
+      "content": {
+        "array": [
+          [0.0, 1.0, 2.0],
+          [300.1, 320.5, 318.7],
+          [290.0, 295.2, 294.1]
+        ],
+        "dtype": "f8"
+      },
       "labels_row": ["time", "T_max", "T_min"],
+      "rowlbls": ["time", "T_max", "T_min"],
+      "collbls": ["t0", "t1", "t2"],
       "plot": "line",
       "format": "floatdot1",
       "xaxis": "time",
       "yaxis": ["T_max", "T_min"]
     },
     {
-      "item_type": "tree",
+      "type": "tree",
       "name": "Mesh",
-      "tags": [{ "section": "results" }],
-      "nodes": [
+      "tags": "section=results",
+      "content": [
         {
           "key": "assembly",
           "name": "Assembly",
@@ -72,6 +51,30 @@
           ]
         }
       ]
+    },
+    {
+      "type": "image",
+      "name": "Contour",
+      "tags": "section=results",
+      "content": "media/contour.png"
+    },
+    {
+      "type": "anim",
+      "name": "Transient",
+      "tags": "section=results",
+      "content": "media/transient.mp4"
+    },
+    {
+      "type": "scene",
+      "name": "Assembly View",
+      "tags": "section=results",
+      "content": "media/assembly.csf"
+    },
+    {
+      "type": "file",
+      "name": "Solver Log",
+      "tags": "section=appendix",
+      "content": "media/solver.log"
     }
   ]
 }
