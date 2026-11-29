@@ -890,6 +890,9 @@ class ItemREST(BaseRESTObject):
     type_none = "none"  # no additional payload
     type_tree = "tree"  # payload is a dict representing a tree
 
+    # Item types whose payload is a file.
+    file_types = (type_img, type_scn, type_anim, type_file)
+
     def __init__(self):
         super().__init__()
         self.sequence = 0
@@ -1111,12 +1114,7 @@ class ItemREST(BaseRESTObject):
         return None
 
     def is_file_protocol(self):
-        return self.type in [
-            ItemREST.type_img,
-            ItemREST.type_scn,
-            ItemREST.type_anim,
-            ItemREST.type_file,
-        ]
+        return self.type in ItemREST.file_types
 
     def set_payload_none(self):
         self.type = ItemREST.type_none
