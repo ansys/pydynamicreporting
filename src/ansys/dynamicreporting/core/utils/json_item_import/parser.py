@@ -229,8 +229,10 @@ def build_items(
             )
             built.append(build(item_type, fields, attrs))
         except Exception as exc:
-            # Any failure of one item is collected and reported with the others.
-            logger.error("%s could not be imported: %s", where, exc, exc_info=True)
+            # Any failure of one item is collected and reported with the others. The
+            # traceback only helps with unexpected errors, so it goes to DEBUG.
+            logger.warning("%s could not be imported: %s", where, exc)
+            logger.debug("%s could not be imported.", where, exc_info=True)
             problems.append(f"{where}: {exc}")
     if problems:
         count = len(problems)

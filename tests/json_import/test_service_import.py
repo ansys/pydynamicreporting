@@ -146,7 +146,7 @@ def test_a_file_with_a_byte_order_mark_imports(rest_server, tmp_path):
 
 
 @pytest.mark.unit
-def test_every_bad_item_is_reported_and_nothing_is_sent(rest_server):
+def test_every_bad_item_is_reported_and_nothing_is_sent(rest_server, caplog):
     document = _document(
         {"type": "text", "name": "bad type", "content": "x"},
         {"type": "string", "content": "x"},
@@ -155,8 +155,9 @@ def test_every_bad_item_is_reported_and_nothing_is_sent(rest_server):
         _string("good"),
     )
 
-    with pytest.raises(JSONImportError) as excinfo:
-        rest_server.import_items_from_json(document)
+    with caplog.at_level(logging.DEBUG, logger=PACKAGE_LOGGER):
+        with pytest.raises(JSONImportError) as excinfo:
+            rest_server.import_items_from_json(document)
 
     message = str(excinfo.value)
     assert "4 problems" in message
@@ -166,6 +167,11 @@ def test_every_bad_item_is_reported_and_nothing_is_sent(rest_server):
     assert "items[3] ('bool sequence'): 'sequence'" in message
     assert "items[4]" not in message
     rest_server.put_objects.assert_not_called()
+    # Validation problems are warnings; tracebacks only go to DEBUG.
+    assert all(record.levelno < logging.ERROR for record in caplog.records)
+    assert all(
+        record.exc_info is None for record in caplog.records if record.levelno > logging.DEBUG
+    )
 
 
 @pytest.mark.unit
