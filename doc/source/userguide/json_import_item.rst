@@ -28,7 +28,7 @@ Write a document:
 .. code:: json
 
    {
-     "schema_version": "1.0",
+     "schema_version": "1.0.0",
      "application": "thermal_solver",
      "items": [
        {
@@ -84,8 +84,8 @@ The document
 ==================  ========  ==================================================
 Key                 Required  Description
 ==================  ========  ==================================================
-``schema_version``  no        Format version, such as ``"1.0"``. Defaults to
-                              ``"1.0"``.
+``schema_version``  yes       Format version, ``"1.0.0"`` for this release. See
+                              `Versioning`_.
 ``application``     no        Name of the program that produced the data. Up to
                               40 characters.
 ``items``           yes       The items to create. Can be an empty list.
@@ -127,8 +127,6 @@ Key           Required  Description
 
 File paths can be absolute, or relative to the folder that holds the JSON file.
 Only import documents you trust: paths can point anywhere on your computer.
-
-In serverless mode, ``html`` content must contain at least one HTML tag.
 
 Tables
 ------
@@ -214,9 +212,28 @@ Importing again
 Each import creates new items. Importing the same document twice creates
 every item twice.
 
+Differences between modes
+-------------------------
+
+Service mode and serverless mode check a few things differently:
+
+- In serverless mode, ``html`` content must contain at least one HTML tag.
+- In service mode, the table row and column labels ``rowlbls`` and ``collbls``
+  must have one label per row and per column. Serverless mode doesn't check
+  this.
+- In serverless mode, a table's ``content`` can be a plain list of rows. Service
+  mode needs ``{"array": ...}``, so use that form to work in both modes.
+- The service limits ``application`` to 40 characters, ``name`` to 255, and
+  ``source`` to 80. Serverless mode enforces these limits only when it uses a
+  PostgreSQL database.
+
 Versioning
 ----------
 
-``schema_version`` has the form ``"1.<minor>"``. This release reads any version
-that starts with ``1``. A different major number means the format changed in a
-way this release can't read, and the import fails.
+``schema_version`` is required and uses semantic versioning,
+``MAJOR.MINOR.PATCH``, such as ``"1.0.0"``. It is separate from the
+PyDynamicReporting version.
+
+This release reads ``1.0.x`` versions, such as ``"1.0.0"`` or ``"1.0.2"``. A
+different major version, or a newer minor version such as ``"1.1.0"``, is
+rejected. To read a newer document, upgrade PyDynamicReporting.

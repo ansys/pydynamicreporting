@@ -59,7 +59,7 @@ from pathlib import Path
 import ansys.dynamicreporting.core as adr
 
 document = {
-    "schema_version": "1.0",
+    "schema_version": "1.0.0",
     "application": "thermal_solver",
     "items": [
         {
