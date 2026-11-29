@@ -39,7 +39,6 @@ import subprocess  # nosec B78 B603 B404
 import sys
 import tempfile
 import time
-from typing import TYPE_CHECKING
 import urllib
 from urllib.parse import urlparse
 import uuid
@@ -51,22 +50,18 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from .. import common_utils
-from ..adr_utils import build_query_url
+from ..adr_utils import build_query_url, table_attr
 from ..common_utils import PDFPageSize, populate_template
 from ..compatibility import DEFAULT_ANSYS_INSTALL_VERSION, validate_supported_server_install_version
-from ..constants import IMAGE_EXTENSIONS, JSON_ATTR_KEYS
+from ..constants import JSON_ATTR_KEYS
 from ..exceptions import (
     ADRException,
-    ADRItemImportError,
     InvalidAnsysPath,
+    JSONImportError,
     UnsupportedServerVersionError,
 )
 from . import exceptions, filelock, report_objects, report_utils
 from .encoders import BaseEncoder
-
-if TYPE_CHECKING:  # keeps the import machinery off the package import path
-    from .json_item_import import ImportResult
-    from .json_item_import.importer import OnError
 
 QtCore = None
 QtGui = None
@@ -1450,113 +1445,126 @@ class Server:
             self._build_templates_from_parent(child_id_str, child_template, templates_json, logger)
 
     _IMPORT_PAYLOAD_SETTERS: dict[str, Callable[[report_objects.ItemREST, object], None]] = {
-        "text": report_objects.ItemREST.set_payload_string,
-        "html": report_objects.ItemREST.set_payload_html,
-        "table": report_objects.ItemREST.set_payload_table,
-        "tree": report_objects.ItemREST.set_payload_tree,
-        "image": report_objects.ItemREST.set_payload_image,
-        "animation": report_objects.ItemREST.set_payload_animation,
-        "scene": report_objects.ItemREST.set_payload_scene,
-        "file": report_objects.ItemREST.set_payload_file,
+        report_objects.ItemREST.type_str: report_objects.ItemREST.set_payload_string,
+        report_objects.ItemREST.type_html: report_objects.ItemREST.set_payload_html,
+        report_objects.ItemREST.type_tbl: report_objects.ItemREST.set_payload_table,
+        report_objects.ItemREST.type_tree: report_objects.ItemREST.set_payload_tree,
+        report_objects.ItemREST.type_img: report_objects.ItemREST.set_payload_image,
+        report_objects.ItemREST.type_anim: report_objects.ItemREST.set_payload_animation,
+        report_objects.ItemREST.type_scn: report_objects.ItemREST.set_payload_scene,
+        report_objects.ItemREST.type_file: report_objects.ItemREST.set_payload_file,
     }
-    """Import ``item_type`` to the :class:`report_objects.ItemREST` payload setter."""
+    """Item type to the :class:`report_objects.ItemREST` payload setter.
+
+    Its keys are the item types the JSON import accepts in service mode.
+    """
 
     def import_items_from_json(
-        self,
-        document: str | Path | dict,
-        *,
-        on_error: "OnError" = "collect",
-        logger: logging.Logger | None = None,
-    ) -> "ImportResult":
+        self, document: str | Path | dict, *, logger: logging.Logger | None = None
+    ) -> int:
         """Import report items from a JSON document into this server.
 
         Backs :meth:`ansys.dynamicreporting.core.Service.import_items_from_json`,
-        which documents the parameters; ``logger`` receives validation warnings
-        and per-item failures.
+        which documents the format, the return value and the errors.
+
+        Parameters
+        ----------
+        document : str, pathlib.Path, or dict
+            Path to the JSON document, or the already-decoded document.
+        logger : logging.Logger, optional
+            Logger for warnings. The package logger is used when it is ``None``.
+
+        Returns
+        -------
+        int
+            Number of items created.
         """
-        # Imported lazily so that importing the package does not pull the
-        # import machinery for users who never call this.
-        from .json_item_import import import_items, load_document
+        # Imported here so that importing the package doesn't load the import code.
+        from .json_item_import import build_items, load_document
 
-        validated = load_document(document, logger=logger)
-        return import_items(
-            validated,
-            functools.partial(self._populate_item, logger=logger),
-            on_error=on_error,
-            logger=logger,
-        )
-
-    def _populate_item(
-        self,
-        item_data: dict,
-        doc_tags: tuple[tuple[str, str], ...],
-        logger: logging.Logger | None = None,
-    ) -> report_objects.ItemREST:
-        """Build one :class:`report_objects.ItemREST` from a validated item and push it."""
-        from .json_item_import.mapping import payload_from_json, table_properties_from_json
-        from .json_item_import.spec import check_tags
-
-        item = self.create_item(name=item_data["name"], sequence=item_data["sequence"])
-        # create_item() skips a falsy source; the document value is stored verbatim.
-        item.source = item_data["source"]
-        # Document tags come first, so an item tag with the same key overrides them.
-        for key, value in (*doc_tags, *check_tags(item_data["tags"], "item tags")):
-            item.add_tag(key, value)
-
-        item_type = item_data["item_type"]
-        content = payload_from_json(item_data)
-        if item_type == "table":
-            # Display fields travel inside the table payload, the same
-            # dictionary adr_item.Item builds for set_payload_table.
-            content = {**content, **table_properties_from_json(item_data)}
-        elif item_type == "image":
-            # set_payload_image expects image bytes and never sees the path, so
-            # check the path with the validator the other REST media setters use.
-            item.validate_file(content, "image file", list(IMAGE_EXTENSIONS))
-            # As in adr_item.Item, PNG files are passed through and any other
-            # format is converted first.
-            if content.lower().endswith(".png"):
-                with open(content, "rb") as handle:
-                    content = handle.read()
-            else:
-                content = report_utils.PIL_image_to_data(content)["file_data"]
-        self._IMPORT_PAYLOAD_SETTERS[item_type](item, content)
-
+        # Fall back to the package logger, so warnings are never silently dropped.
+        logger = logger or logging.getLogger("ansys.dynamicreporting.core")
+        application, raw_items, base_dir = load_document(document, logger)
+        if not raw_items:
+            return 0
+        in_progress = []
         try:
-            status = self.put_objects([item])
-            if status != requests.codes.ok:
-                # Read before cleanup, which can overwrite _last_error.
-                raise ADRItemImportError(
-                    f"the server rejected item {item_data['name']!r} "
-                    f"(HTTP {status}): {self._last_error}"
-                )
-        except Exception:
-            # put_objects() creates the item record before uploading its
-            # payload file, so a failed upload leaves an item without a
-            # payload behind, whether it is reported by status or raised
-            # (for example PermissionDenied). Remove it, as the serverless
-            # backend does.
+            if application is None:
+                session = self.get_default_session()
+            else:
+                session = self.create_session(application=application)
+
+            def build(item_type, fields, attrs):
+                rest_item = self.create_item()
+                # Set directly: create_item() skips empty values, which would break
+                # parity with serverless.
+                rest_item.name = fields["name"]
+                rest_item.source = fields["source"]
+                rest_item.sequence = fields.get("sequence", 0)
+                rest_item.set_tags(fields.get("tags", ""))
+                rest_item.session = session.guid
+                payload = fields["content"]
+                if isinstance(payload, dict):
+                    # Copy, so the setter doesn't change the caller's document.
+                    # ItemREST keeps extra attributes, such as table settings,
+                    # inside the payload.
+                    payload = {**payload, **attrs}
+                # File setters open the payload file and leave it open for the upload.
+                # Track the item first, so its file is still closed if the setter
+                # fails after opening it.
+                in_progress.append(rest_item)
+                payload_setter = self._IMPORT_PAYLOAD_SETTERS[item_type]
+                payload_setter(rest_item, payload)
+                return rest_item
+
+            items = build_items(
+                raw_items,
+                build,
+                item_types=self._IMPORT_PAYLOAD_SETTERS.keys(),
+                file_types=report_objects.ItemREST.file_types,
+                extra_attrs={report_objects.ItemREST.type_tbl: table_attr + ("rowlbls", "collbls")},
+                base_dir=base_dir,
+                logger=logger,
+            )
+            # A new session goes first, so the items can point to it.
+            to_push = items if application is None else [session, *items]
             try:
-                status = self.del_objects([item])
-                # 404 means the record was never created, which needs no cleanup.
-                failure = (
-                    None
-                    if status in (requests.codes.ok, requests.codes.not_found)
-                    else f"HTTP {status}"
+                status = self.put_objects(to_push)
+            except Exception:
+                self._remove_imported(to_push, logger)
+                raise
+            if status != requests.codes.ok:
+                # Read before the cleanup, which can overwrite _last_error.
+                error = self._last_error
+                self._remove_imported(to_push, logger)
+                raise JSONImportError(
+                    extra_detail=f"the server rejected the import (HTTP {status}): {error}"
                 )
-            except Exception as exc:
-                failure = exc
-            # Logged rather than raised: the push failure is the error to report.
-            if failure is not None and logger is not None:
-                logger.warning(
-                    "Could not remove partially imported item %r: %s", item.name, failure
-                )
+        except JSONImportError:
             raise
+        except Exception as exc:
+            logger.exception("The JSON import failed.")
+            raise JSONImportError(extra_detail=str(exc)) from exc
         finally:
-            # The file payload setters open the payload and never close it.
-            if item.fileobj is not None:
-                item.fileobj.close()
-        return item
+            for rest_item in in_progress:
+                if rest_item.fileobj is not None:
+                    rest_item.fileobj.close()
+        return len(items)
+
+    def _remove_imported(self, objects: list, logger: logging.Logger) -> None:
+        """Best-effort removal of a failed JSON import. Logs a warning if it fails."""
+        try:
+            status = self.del_objects(objects)
+            # 404 means an object never reached the server, which needs no cleanup.
+            if status in (requests.codes.ok, requests.codes.not_found):
+                failure = None
+            else:
+                failure = f"HTTP {status}"
+        except Exception as exc:
+            # Never let a cleanup error hide the error that caused the cleanup.
+            failure = exc
+        if failure is not None:
+            logger.warning("Could not remove the partially imported items: %s", failure)
 
     def _build_template_data(self, guid, templates_data, templates, template_guid_id_map):
         curr_template = None

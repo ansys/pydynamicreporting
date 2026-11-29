@@ -50,7 +50,6 @@ except ImportError:  # pragma: no cover
 
 import warnings
 import webbrowser
-from typing import TYPE_CHECKING
 
 from ansys.dynamicreporting.core.utils import exceptions as adr_utils_exceptions
 from ansys.dynamicreporting.core.utils import report_objects, report_remote_server, report_utils
@@ -73,10 +72,6 @@ from .exceptions import (
     StartingServiceError,
     UnsupportedServerVersionError,
 )
-
-if TYPE_CHECKING:  # keeps the import machinery off the package import path
-    from .utils.json_item_import import ImportResult
-    from .utils.json_item_import.importer import OnError
 
 
 # Main class
@@ -763,55 +758,42 @@ class Service:
         a = Item(service=self, obj_name=str(obj_name), source=source)
         return a
 
-    def import_items_from_json(
-        self,
-        document: str | Path | dict,
-        *,
-        on_error: "OnError" = "collect",
-    ) -> "ImportResult":
-        """Import ADR report items from a JSON document into the connected service.
+    def import_items_from_json(self, document: str | Path | dict) -> int:
+        """Import report items from a JSON document into the connected service.
 
         .. note::
 
-           **Beta.** The document schema and this API may change in a future
-           release. A breaking change to the format raises the document
-           ``schema_version`` major.
+           **Beta.** The document format and this API may change in a future
+           release.
 
-        Report structure is out of scope: use :meth:`load_templates` to import
-        report templates.
-
-        Relative media paths resolve against the directory containing the
-        JSON file, or against the current working directory for a dict.
+        Every item is checked and built first, and nothing is sent unless every
+        item is valid. Relative file paths resolve against the folder that holds
+        the JSON file, or against the current working directory for a dict.
 
         Parameters
         ----------
         document : str, pathlib.Path, or dict
-            Path to the JSON document, or the already-decoded document, for
-            example the result of ``json.load``.
-        on_error : {'collect', 'raise'}, default: 'collect'
-            ``'collect'`` records per-item failures and continues;
-            ``'raise'`` stops at the first failure.
+            Path to the JSON document, or the already-decoded document.
 
         Returns
         -------
-        ImportResult
-            Counts and any per-item failures.
+        int
+            Number of items created.
 
         Raises
         ------
-        ImportItemValidationError
-            If the document violates the item import contract.
-        ImportItemVersionError
-            If the document schema version is unsupported.
+        InvalidPath
+            If the JSON file is missing or can't be read.
+        JSONImportError
+            If the document or any of its items is invalid, or the items can't
+            be saved. The message lists every problem.
         ConnectionToServiceError
             If the service is not connected.
         """
         if self.serverobj is None:
             self.logger.error("Error: no connection to any service")
             raise ConnectionToServiceError
-        return self.serverobj.import_items_from_json(
-            document, on_error=on_error, logger=self.logger
-        )
+        return self.serverobj.import_items_from_json(document, logger=self.logger)
 
     def query(
         self, query_type: str = "Item", filter: str | None = "", item_filter: str | None = ""

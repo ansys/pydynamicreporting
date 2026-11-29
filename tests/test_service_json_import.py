@@ -20,9 +20,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Public-API tests for ``Service.import_items_from_json``."""
-
-from __future__ import annotations
+"""Tests for ``Service.import_items_from_json``."""
 
 from unittest.mock import MagicMock
 
@@ -32,29 +30,12 @@ from ansys.dynamicreporting.core import Service
 from ansys.dynamicreporting.core.exceptions import ConnectionToServiceError
 
 
-def _service(serverobj) -> Service:
-    service = Service.__new__(Service)
-    service.logger = MagicMock()
-    service.serverobj = serverobj
-    return service
-
-
-@pytest.mark.unit
-def test_import_from_json_forwards_every_option_to_the_server():
-    service = _service(MagicMock())
-    document = {"schema_version": "1.0", "app_id": "demo-app"}
-
-    result = service.import_items_from_json(document, on_error="raise")
-
-    assert result is service.serverobj.import_items_from_json.return_value
-    service.serverobj.import_items_from_json.assert_called_once_with(
-        document, on_error="raise", logger=service.logger
-    )
-
-
 @pytest.mark.unit
 def test_import_from_json_requires_a_connection():
-    service = _service(None)
+    service = Service.__new__(Service)
+    service.logger = MagicMock()
+    service.serverobj = None
+    document = {"items": [{"type": "string", "name": "Summary", "content": "Done."}]}
+
     with pytest.raises(ConnectionToServiceError):
-        service.import_items_from_json({"app_id": "demo-app"})
-    service.logger.error.assert_called_once()
+        service.import_items_from_json(document)

@@ -29,7 +29,6 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 
-from ansys.dynamicreporting.core.serverless import ADR
 from ansys.dynamicreporting.core.utils.report_remote_server import Server
 
 
@@ -45,20 +44,3 @@ def rest_server() -> Server:
     server.put_objects = MagicMock(return_value=requests.codes.ok)
     server.del_objects = MagicMock(return_value=requests.codes.ok)
     return server
-
-
-@pytest.fixture
-def serverless_adr() -> ADR:
-    """A non-singleton ``ADR`` whose ``create_item`` returns inspectable mocks.
-
-    ``object.__new__`` bypasses the singleton so the mocks attached here
-    never leak into the shared instance other serverless tests use.
-    """
-    adr = object.__new__(ADR)
-    adr._logger = MagicMock()
-    adr.create_item = MagicMock(
-        side_effect=lambda item_class, **kwargs: MagicMock(
-            name=f"item::{item_class.__name__}", _item_class=item_class, _kwargs=kwargs
-        )
-    )
-    return adr

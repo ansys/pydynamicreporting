@@ -20,33 +20,14 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Backend-agnostic JSON item import contract for Ansys Dynamic Reporting.
+"""Shared reading and checking of JSON item import documents.
 
-This package owns the import document schema, its validation, and the
-per-item orchestration. Like ``populate_template`` for the template JSON
-import, it does not build backend models: ``report_remote_server.Server`` and
-the serverless ``ADR`` pass in the callable that builds their own models and
-validates their payloads.
+Used by ``Server.import_items_from_json`` (service mode) and
+``ADR.import_items_from_json`` (serverless mode). The entry points import this
+package inside the method, so importing ``ansys.dynamicreporting.core`` doesn't
+load it.
 """
 
-from ...exceptions import ADRItemImportError, ImportItemValidationError, ImportItemVersionError
-from .importer import import_items
-from .models import ImportDocument, ImportResult, ItemFailure
-from .parser import build_document, load_document
-from .spec import ITEM_TYPES, SCHEMA_VERSION, SUPPORTED_MAJOR, check_version
+from .parser import build_items, load_document
 
-__all__ = [
-    "ADRItemImportError",
-    "ImportItemValidationError",
-    "ImportItemVersionError",
-    "import_items",
-    "ImportDocument",
-    "ImportResult",
-    "ItemFailure",
-    "ITEM_TYPES",
-    "SCHEMA_VERSION",
-    "SUPPORTED_MAJOR",
-    "build_document",
-    "load_document",
-    "check_version",
-]
+__all__ = ["build_items", "load_document"]

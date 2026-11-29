@@ -20,201 +20,220 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Validation of ADR JSON item import documents.
+"""Shared reading and checking of JSON item import documents.
 
-Raw JSON is checked against the field tables in
-:mod:`~ansys.dynamicreporting.core.utils.json_item_import.spec`. Every problem
-found is collected and reported together, so a producer can fix a whole
-document in one edit rather than one error per run.
+``Server.import_items_from_json`` (service mode) and
+``ADR.import_items_from_json`` (serverless mode) both use these functions.
+Each mode passes in its own item types, file types and extra attributes, and
+a ``build`` function that turns one checked item into an unsaved model object.
 """
 
-from __future__ import annotations
-
+from collections.abc import Callable, Collection, Mapping
 import json
 import logging
 import os
 from pathlib import Path
-from typing import Any
+import re
 
-from ...exceptions import ImportItemValidationError
-from .models import ImportDocument
-from .spec import (
-    ANY,
-    DOCUMENT_SPEC,
-    ITEM_SPECS,
-    ITEM_TYPES,
-    FieldSpec,
-    check_tags,
-    check_version,
-)
+from ...exceptions import InvalidPath, JSONImportError
 
-_Problems = list[tuple[str, str]]
-"""Validation problems as ``(location, message)`` pairs, in discovery order."""
+SUPPORTED_MAJOR = 1
+"""The only document major version this release reads."""
 
-_SIMPLE_NAMES = {str: "a string", int: "an integer", list: "an array"}
-"""JSON names of the field types, used in type-mismatch messages."""
+DEFAULT_SCHEMA_VERSION = "1.0"
+"""Version assumed when a document doesn't declare one."""
 
+DEFAULT_SOURCE = "json_import"
+"""``source`` of imported items that don't set one."""
 
-def _apply_spec(
-    raw: dict[str, Any],
-    specs: tuple[FieldSpec, ...],
-    location: str,
-    errors: _Problems,
-    logger: logging.Logger | None,
-) -> dict[str, Any]:
-    """Return the fields of ``raw`` described by ``specs``, recording problems in ``errors``.
+DOCUMENT_KEYS = ("schema_version", "application", "items")
+"""Keys allowed at the top of a document."""
 
-    A missing, null, or invalid field takes its default. Unknown keys are
-    ignored with a warning.
-    """
-    values: dict[str, Any] = {}
+ITEM_FIELDS = ("name", "source", "sequence", "tags", "content")
+"""Item keys passed to the model as fields."""
 
-    for spec in specs:
-        field = f"{location}.{spec.name}" if location else spec.name
-        value = raw.get(spec.name)
-        values[spec.name] = spec.default
-        if value is None:
-            # An optional field that is null counts as omitted.
-            if spec.required:
-                errors.append((field, "is required"))
-        # bool subclasses int in Python, but JSON keeps booleans and numbers apart.
-        elif not isinstance(value, spec.kind) or (
-            isinstance(value, bool) and spec.kind not in (bool, ANY)
-        ):
-            expected = _SIMPLE_NAMES.get(spec.kind, spec.kind.__name__)
-            errors.append((field, f"expected {expected}, got {type(value).__name__}"))
-        elif spec.min_len is not None and len(value) < spec.min_len:
-            errors.append((field, f"must have at least {spec.min_len} characters"))
-        else:
-            values[spec.name] = value
+REQUIRED_ITEM_KEYS = ("type", "name", "content")
+"""Item keys that must be present and not null."""
 
-    if logger is not None:
-        for key in raw:
-            if key not in values:
-                logger.warning("%s: unknown key %r is ignored.", location or "<document>", key)
-
-    return values
-
-
-def build_document(
-    raw: Any,
-    *,
-    base_dir: str | Path | None = None,
-    logger: logging.Logger | None = None,
-) -> ImportDocument:
-    """Validate a raw mapping and build an :class:`ImportDocument`.
-
-    Parameters
-    ----------
-    raw : Any
-        Decoded JSON document.
-    base_dir : str or pathlib.Path, optional
-        Directory that relative media paths resolve against.
-        :func:`load_document` passes the directory containing the JSON file.
-    logger : logging.Logger, optional
-        Logger used for warnings.
-
-    Returns
-    -------
-    ImportDocument
-        The validated document.
-
-    Raises
-    ------
-    ImportItemValidationError
-        If the document violates the contract. The error carries every
-        problem found during the pass.
-    ImportItemVersionError
-        If the declared schema version is not supported.
-    """
-    if not isinstance(raw, dict):
-        raise ImportItemValidationError(
-            [("<document>", f"expected an object, got {type(raw).__name__}")]
-        )
-
-    # Version is an envelope-level precondition: fail before anything else is
-    # interpreted, because another major may redefine every field below.
-    schema_version = check_version(raw.get("schema_version"))
-
-    errors: _Problems = []
-    values = _apply_spec(raw, DOCUMENT_SPEC, "", errors, logger)
-    # Document tags apply to every item, so they are checked and reported here
-    # once rather than as the same failure for every item. Item tags stay per-item.
-    doc_tags: tuple[tuple[str, str], ...] = ()
-    try:
-        doc_tags = check_tags(values["tags"], "document tags")
-    except (TypeError, ValueError) as exc:
-        errors.append(("tags", str(exc)))
-
-    base = None if base_dir is None else str(base_dir)
-    items: list[dict[str, Any]] = []
-    for index, item_raw in enumerate(values["items"]):
-        location = f"items[{index}]"
-        if not isinstance(item_raw, dict):
-            errors.append((location, f"expected an object, got {type(item_raw).__name__}"))
-            continue
-        item_type = item_raw.get("item_type")
-        # Tuple membership compares with ==, so an unhashable value (list, object) is safe.
-        if item_type not in ITEM_TYPES:
-            allowed = ", ".join(repr(name) for name in ITEM_TYPES)
-            errors.append(
-                (f"{location}.item_type", f"expected one of [{allowed}], got {item_type!r}")
-            )
-            continue
-        item = _apply_spec(item_raw, ITEM_SPECS[item_type], location, errors, logger)
-        items.append({**item, "base_dir": base})
-
-    if errors:
-        raise ImportItemValidationError(errors)
-
-    if logger is not None and not items:
-        logger.warning("The import document declares no items.")
-
-    return ImportDocument(
-        schema_version=schema_version,
-        app_id=values["app_id"],
-        tags=doc_tags,
-        items=tuple(items),
-    )
+JSON_TYPES = {"name": str, "source": str, "sequence": int, "tags": str}
+"""JSON types checked here. The models check everything else."""
 
 
 def load_document(
-    document: str | Path | dict[str, Any],
-    *,
-    logger: logging.Logger | None = None,
-) -> ImportDocument:
-    """Validate an import document given as a JSON file path or a decoded dict.
-
-    Relative media paths resolve against the directory containing the JSON
-    file, or against the current working directory for a dict.
+    document: str | os.PathLike | dict, logger: logging.Logger
+) -> tuple[str | None, list, Path | None]:
+    """Read an import document and check its top level.
 
     Parameters
     ----------
-    document : str, pathlib.Path, or dict
+    document : str, os.PathLike, or dict
         Path to the JSON document, or the already-decoded document.
-    logger : logging.Logger, optional
-        Logger used for warnings.
+    logger : logging.Logger
+        Logger for warnings.
 
     Returns
     -------
-    ImportDocument
-        The validated document.
+    tuple
+        ``(application, items, base_dir)``. ``application`` is ``None`` when the
+        document doesn't set it. ``base_dir`` is the folder that holds the JSON
+        file, or ``None`` for a dict.
 
     Raises
     ------
-    ImportItemValidationError
-        If the file cannot be read, is not UTF-8, is not valid JSON, or the
-        document violates the contract.
-    ImportItemVersionError
-        If the declared schema version is not supported.
+    InvalidPath
+        If the file is missing or can't be read.
+    JSONImportError
+        If the file isn't valid JSON, or the top level of the document is invalid.
     """
+    base_dir = None
     if isinstance(document, (str, os.PathLike)):
         try:
-            # utf-8-sig also reads plain UTF-8; Windows editors routinely add a BOM.
+            # utf-8-sig also reads plain UTF-8; some Windows editors add a byte-order mark.
             with open(document, encoding="utf-8-sig") as handle:
                 raw = json.load(handle)
-        except (OSError, ValueError) as exc:
-            # OSError: missing or unreadable file. ValueError: invalid UTF-8 or JSON.
-            raise ImportItemValidationError([(str(document), str(exc))]) from exc
-        return build_document(raw, base_dir=Path(document).parent, logger=logger)
-    return build_document(document, logger=logger)
+        except OSError as exc:
+            raise InvalidPath(extra_detail=f"{document}: {exc}") from exc
+        except ValueError as exc:
+            # Invalid UTF-8 or invalid JSON.
+            raise JSONImportError(extra_detail=f"{document} is not valid JSON: {exc}") from exc
+        base_dir = Path(document).parent
+    else:
+        raw = document
+
+    if not isinstance(raw, dict):
+        raise JSONImportError(
+            extra_detail=f"the document must be a JSON object, got {type(raw).__name__}"
+        )
+    version = raw.get("schema_version")
+    if version is None:
+        version = DEFAULT_SCHEMA_VERSION
+    if not isinstance(version, str) or not re.fullmatch(rf"{SUPPORTED_MAJOR}\.[0-9]+", version):
+        raise JSONImportError(
+            extra_detail=(
+                f"'schema_version' must be '{SUPPORTED_MAJOR}.<minor>', "
+                f"for example '{DEFAULT_SCHEMA_VERSION}', got {version!r}"
+            )
+        )
+    application = raw.get("application")
+    if application is not None and not isinstance(application, str):
+        raise JSONImportError(
+            extra_detail=f"'application' must be a string, got {type(application).__name__}"
+        )
+    items = raw.get("items")
+    if items is None:
+        raise JSONImportError(extra_detail="'items' is required")
+    if not isinstance(items, list):
+        raise JSONImportError(extra_detail=f"'items' must be a list, got {type(items).__name__}")
+
+    for key in raw:
+        if key not in DOCUMENT_KEYS:
+            logger.warning("Unknown key %r is ignored.", key)
+    if not items:
+        logger.warning("The document has no items.")
+    return application, items, base_dir
+
+
+def _parse_item(
+    raw: object,
+    where: str,
+    item_types: Collection[str],
+    file_types: Collection[str],
+    extra_attrs: Mapping[str, Collection[str]],
+    base_dir: Path | None,
+    logger: logging.Logger,
+) -> tuple[str, dict, dict]:
+    """Check one item and split it into model fields and extra attributes.
+
+    Raises ``TypeError`` or ``ValueError`` describing the first problem found.
+    """
+    if not isinstance(raw, dict):
+        raise TypeError(f"an item must be a JSON object, got {type(raw).__name__}")
+    for key in REQUIRED_ITEM_KEYS:
+        if raw.get(key) is None:
+            raise ValueError(f"'{key}' is required")
+    item_type = raw["type"]
+    if not isinstance(item_type, str) or item_type not in item_types:
+        allowed = ", ".join(repr(name) for name in sorted(str(name) for name in item_types))
+        raise ValueError(f"'type' must be one of [{allowed}], got {item_type!r}")
+    for key, kind in JSON_TYPES.items():
+        value = raw.get(key)
+        # JSON keeps booleans and numbers apart, but Python's bool is an int.
+        if value is not None and (not isinstance(value, kind) or isinstance(value, bool)):
+            raise TypeError(f"'{key}' must be of type {kind.__name__}, got {type(value).__name__}")
+
+    attr_names = extra_attrs.get(item_type, ())
+    for key in raw:
+        if key != "type" and key not in ITEM_FIELDS and key not in attr_names:
+            logger.warning("%s: unknown key %r is ignored.", where, key)
+
+    # A null optional key counts as omitted, so the model's default applies.
+    fields = {key: raw[key] for key in ITEM_FIELDS if raw.get(key) is not None}
+    fields.setdefault("source", DEFAULT_SOURCE)
+    content = fields["content"]
+    if item_type in file_types and isinstance(content, str) and base_dir is not None:
+        # Joining keeps an absolute path unchanged.
+        fields["content"] = str(base_dir / content)
+    attrs = {key: raw[key] for key in attr_names if raw.get(key) is not None}
+    return item_type, fields, attrs
+
+
+def build_items(
+    raw_items: list,
+    build: Callable[[str, dict, dict], object],
+    *,
+    item_types: Collection[str],
+    file_types: Collection[str],
+    extra_attrs: Mapping[str, Collection[str]],
+    base_dir: Path | None,
+    logger: logging.Logger,
+) -> list:
+    """Check and build every item, without saving any.
+
+    Parameters
+    ----------
+    raw_items : list
+        The document's ``items``.
+    build : callable
+        Called as ``build(item_type, fields, attrs)`` for each checked item, and
+        returns the unsaved model object. ``fields`` are the model fields, and
+        ``attrs`` are the extra attributes allowed for that item type.
+    item_types : collection of str
+        Item types the mode accepts.
+    file_types : collection of str
+        Item types whose ``content`` is a file path.
+    extra_attrs : mapping of str to collection of str
+        Extra attribute names each item type accepts, such as table settings.
+    base_dir : pathlib.Path or None
+        Folder that relative file paths resolve against, or ``None``.
+    logger : logging.Logger
+        Logger for warnings and per-item errors.
+
+    Returns
+    -------
+    list
+        The built objects, in document order.
+
+    Raises
+    ------
+    JSONImportError
+        If any item is invalid. The message lists every problem.
+    """
+    built = []
+    problems = []
+    for index, raw in enumerate(raw_items):
+        name = raw.get("name") if isinstance(raw, dict) else None
+        where = f"items[{index}] ({name!r})"
+        try:
+            item_type, fields, attrs = _parse_item(
+                raw, where, item_types, file_types, extra_attrs, base_dir, logger
+            )
+            built.append(build(item_type, fields, attrs))
+        except Exception as exc:
+            # Any failure of one item is collected and reported with the others.
+            logger.error("%s could not be imported: %s", where, exc, exc_info=True)
+            problems.append(f"{where}: {exc}")
+    if problems:
+        count = len(problems)
+        summary = f"{count} problem{'' if count == 1 else 's'} found:"
+        raise JSONImportError(extra_detail="\n".join([summary, *problems]))
+    return built

@@ -52,7 +52,6 @@ import shutil
 import sys
 import tempfile
 from typing import Any, Callable
-from typing import TYPE_CHECKING
 import uuid
 import warnings
 from collections.abc import Iterable
@@ -67,7 +66,7 @@ from django.http import HttpRequest
 
 from .base import ObjectSet
 from .html_exporter import ServerlessReportExporter
-from .item import Dataset, Item, Session
+from .item import Dataset, FilePayloadMixin, Item, Session, Table
 from .template import PPTXLayout, Template
 from ..adr_utils import get_logger
 from ..compatibility import get_compatibility_warning_for_install_version
@@ -80,14 +79,11 @@ from ..exceptions import (
     ImproperlyConfiguredError,
     InvalidAnsysPath,
     InvalidPath,
+    JSONImportError,
     StaticFilesCollectionError,
 )
 from ..utils import report_utils
 from ..utils.geofile_processing import file_is_3d_geometry, rebuild_3d_geometry
-
-if TYPE_CHECKING:  # keeps the import machinery off the package import path
-    from ..utils.json_item_import import ImportResult
-    from ..utils.json_item_import.importer import OnError
 
 
 class ADR:
@@ -1316,96 +1312,94 @@ class ADR:
         root_template.save()
         self._build_templates_from_parent(root_id_str, root_template, templates)
 
-    def import_items_from_json(
-        self,
-        document: str | Path | dict,
-        *,
-        on_error: "OnError" = "collect",
-    ) -> "ImportResult":
-        """Import ADR report items from a JSON document into database.
+    def import_items_from_json(self, document: str | Path | dict) -> int:
+        """Import report items from a JSON document into the database.
 
         .. note::
 
-           **Beta.** The document schema and this API may change in a future
-           release. A breaking change to the format raises the document
-           ``schema_version`` major.
+           **Beta.** The document format and this API may change in a future
+           release.
 
-        Report structure is out of scope: use
-        :meth:`load_templates_from_file` to import report templates.
-
-        Relative media paths resolve against the directory containing the
-        JSON file, or against the current working directory for a dict.
+        Every item is checked and built first, and nothing is saved unless every
+        item is valid. Relative file paths resolve against the folder that holds
+        the JSON file, or against the current working directory for a dict.
 
         Parameters
         ----------
         document : str, pathlib.Path, or dict
-            Path to the JSON document, or the already-decoded document, for
-            example the result of ``json.load``.
-        on_error : {'collect', 'raise'}, default: 'collect'
-            ``'collect'`` records per-item failures and continues;
-            ``'raise'`` stops at the first failure.
+            Path to the JSON document, or the already-decoded document.
 
         Returns
         -------
-        ImportResult
-            Counts and any per-item failures.
+        int
+            Number of items created.
 
         Raises
         ------
-        ImportItemValidationError
-            If the document violates the item import contract.
-        ImportItemVersionError
-            If the document schema version is unsupported.
+        InvalidPath
+            If the JSON file is missing or can't be read.
+        JSONImportError
+            If the document or any of its items is invalid, or the items can't
+            be saved. The message lists every problem.
+        RuntimeError
+            If ADR has not been set up.
         """
-        # Imported lazily so that importing the package does not pull the
-        # import machinery for users who never call this.
-        from ..utils.json_item_import import import_items, load_document
+        # Imported here so that importing the package doesn't load the import code.
+        from ..utils.json_item_import import build_items, load_document
 
         self.ensure_setup()
-        validated = load_document(document, logger=self._logger)
-        return import_items(validated, self._populate_item, on_error=on_error, logger=self._logger)
+        application, raw_items, base_dir = load_document(document, self._logger)
+        if not raw_items:
+            return 0
+        try:
+            if application is None:
+                session = self._session
+            else:
+                session = Session(application=application)
 
-    def _populate_item(
-        self, item_data: dict[str, Any], doc_tags: tuple[tuple[str, str], ...]
-    ) -> Item:
-        """Create one :class:`Item` from a validated import item.
+            def build(item_type, fields, attrs):
+                item_cls = Item._type_registry[item_type]
+                obj = item_cls(session=session, dataset=self._dataset, **fields)
+                for key, value in attrs.items():
+                    setattr(obj, key, value)
+                return obj
 
-        Goes through the public :meth:`create_item`, so the serverless
-        validators run on every imported item.
-        """
-        from ..utils.json_item_import.mapping import payload_from_json, table_properties_from_json
-        from ..utils.json_item_import.spec import ITEM_TYPE_TO_ADR_TYPE, check_tags
-
-        # Checked before create_item(), so an invalid tag never persists an item.
-        # Document tags come first, so an item tag with the same key overrides them.
-        tags = (*doc_tags, *check_tags(item_data["tags"], "item tags"))
-        # Resolve the subclass through the Item type registry, so "html" binds
-        # to HTML and "animation" to Animation. Collapsing them onto
-        # String/Image would skip the markup validation and route video files
-        # through the image save path.
-        item = self.create_item(
-            Item._type_registry[ITEM_TYPE_TO_ADR_TYPE[item_data["item_type"]]],
-            name=item_data["name"],
-            content=payload_from_json(item_data),
-            source=item_data["source"],
-            sequence=item_data["sequence"],
-        )
-
-        # Only tables have display fields.
-        fields = table_properties_from_json(item_data) if item_data["item_type"] == "table" else {}
-        if tags or fields:
+            objs = build_items(
+                raw_items,
+                build,
+                item_types=Item._type_registry.keys(),
+                file_types=[
+                    item_type
+                    for item_type, item_cls in Item._type_registry.items()
+                    if issubclass(item_cls, FilePayloadMixin)
+                ],
+                extra_attrs={Table.type: Table._properties},
+                base_dir=base_dir,
+                logger=self._logger,
+            )
+            # A new session goes first, so the items can point to it.
+            to_save = objs if application is None else [session, *objs]
             try:
-                for key, value in fields.items():
-                    setattr(item, key, value)
-                for key, value in tags:
-                    item.add_tag(key, value)
-                item.save()
+                ADR.create_objects(to_save)
             except Exception:
-                # create_item() already persisted the item, so remove it rather
-                # than leave it without its tags or table display properties.
-                item.delete()
+                try:
+                    # Finds only the items that were saved. Each item's delete()
+                    # also removes its media file.
+                    Item.filter(guid__in=[obj.guid for obj in objs]).delete()
+                    if application is not None and session.saved:
+                        session.delete()
+                except Exception as cleanup_exc:
+                    # Never let a cleanup error hide the error that caused the cleanup.
+                    self._logger.warning(
+                        "Could not remove the partially imported items: %s", cleanup_exc
+                    )
                 raise
-        return item
+        except JSONImportError:
+            raise
+        except Exception as exc:
+            self._logger.exception("The JSON import failed.")
+            raise JSONImportError(extra_detail=str(exc)) from exc
+        return len(objs)
 
     @staticmethod
     def get_report(**kwargs) -> Template:
