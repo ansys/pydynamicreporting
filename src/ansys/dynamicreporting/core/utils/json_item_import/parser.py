@@ -37,11 +37,11 @@ import re
 
 from ...exceptions import InvalidPath, JSONImportError
 
-SUPPORTED_MAJOR = 1
-"""The only document major version this release reads."""
+SCHEMA_VERSION = "1.0.0"
+"""Newest format version this release reads. It is separate from the package version."""
 
-DEFAULT_SCHEMA_VERSION = "1.0"
-"""Version assumed when a document doesn't declare one."""
+_SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+"""``MAJOR.MINOR.PATCH`` without leading zeros, pre-release or build parts."""
 
 DEFAULT_SOURCE = "json_import"
 """``source`` of imported items that don't set one."""
@@ -105,13 +105,23 @@ def load_document(
             extra_detail=f"the document must be a JSON object, got {type(raw).__name__}"
         )
     version = raw.get("schema_version")
-    if version is None:
-        version = DEFAULT_SCHEMA_VERSION
-    if not isinstance(version, str) or not re.fullmatch(rf"{SUPPORTED_MAJOR}\.[0-9]+", version):
+    match = _SEMVER.fullmatch(version) if isinstance(version, str) else None
+    if match is None:
         raise JSONImportError(
             extra_detail=(
-                f"'schema_version' must be '{SUPPORTED_MAJOR}.<minor>', "
-                f"for example '{DEFAULT_SCHEMA_VERSION}', got {version!r}"
+                "'schema_version' is required and must be 'MAJOR.MINOR.PATCH', "
+                f"for example '{SCHEMA_VERSION}', got {version!r}"
+            )
+        )
+    major, minor, _ = (int(part) for part in match.groups())
+    supported_major, supported_minor, _ = (int(part) for part in SCHEMA_VERSION.split("."))
+    # Same major, and no newer minor: a newer minor can add keys this release doesn't know.
+    if major != supported_major or minor > supported_minor:
+        raise JSONImportError(
+            extra_detail=(
+                f"'schema_version' {version!r} isn't supported. This release reads "
+                f"{supported_major}.{supported_minor}.x and older {supported_major}.x "
+                "versions; upgrade PyDynamicReporting to read newer ones."
             )
         )
     application = raw.get("application")

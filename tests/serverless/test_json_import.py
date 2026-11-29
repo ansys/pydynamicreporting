@@ -161,6 +161,7 @@ def test_both_modes_import_the_sample_document_the_same_way(
 def test_serverless_import_saves_nothing_when_a_later_item_is_invalid(adr_serverless):
     application = f"json-import-{uuid4().hex[:12]}"
     document = {
+        "schema_version": "1.0.0",
         "application": application,
         "items": [
             {"type": "string", "name": f"kept-{application}", "content": "Done."},
@@ -186,6 +187,7 @@ def test_serverless_import_removes_saved_items_when_the_save_fails(adr_serverles
     # The second item fails at the database, after the session and first item are saved.
     monkeypatch.setattr(HTML, "save", fail_save)
     document = {
+        "schema_version": "1.0.0",
         "application": application,
         "items": [
             {"type": "string", "name": f"first-{application}", "content": "Done."},
@@ -205,7 +207,12 @@ def test_serverless_import_removes_saved_items_when_the_save_fails(adr_serverles
 def test_serverless_import_of_no_items_creates_no_session(adr_serverless, caplog):
     application = f"json-import-{uuid4().hex[:12]}"
 
-    assert adr_serverless.import_items_from_json({"application": application, "items": []}) == 0
+    assert (
+        adr_serverless.import_items_from_json(
+            {"schema_version": "1.0.0", "application": application, "items": []}
+        )
+        == 0
+    )
 
     assert not Session.filter(application=application)
     assert "no items" in caplog.text
@@ -213,6 +220,9 @@ def test_serverless_import_of_no_items_creates_no_session(adr_serverless, caplog
 
 @pytest.mark.ado_test
 def test_serverless_import_rejects_html_without_a_tag(adr_serverless):
-    document = {"items": [{"type": "html", "name": "Notes", "content": "hello"}]}
+    document = {
+        "schema_version": "1.0.0",
+        "items": [{"type": "html", "name": "Notes", "content": "hello"}],
+    }
     with pytest.raises(JSONImportError, match=r"items\[0\] \('Notes'\)"):
         adr_serverless.import_items_from_json(document)

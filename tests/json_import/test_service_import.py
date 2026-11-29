@@ -46,7 +46,7 @@ PACKAGE_LOGGER = "ansys.dynamicreporting.core"
 
 
 def _document(*items, **top):
-    return {"schema_version": "1.0", "items": list(items), **top}
+    return {"schema_version": "1.0.0", "items": list(items), **top}
 
 
 def _string(name="Summary", **extra):
@@ -110,11 +110,17 @@ def test_relative_file_paths_in_a_dict_resolve_against_the_working_directory(
     ("document", "message"),
     [
         pytest.param(["not", "an", "object"], "JSON object", id="not-an-object"),
-        pytest.param(_document(_string(), schema_version="2.0"), "schema_version", id="major-2"),
-        pytest.param(_document(_string(), schema_version="1"), "schema_version", id="no-minor"),
-        pytest.param({"schema_version": "1.0"}, "'items' is required", id="items-missing"),
-        pytest.param({"items": None}, "'items' is required", id="items-null"),
-        pytest.param({"items": {}}, "'items' must be a list", id="items-not-a-list"),
+        pytest.param({"items": [_string()]}, "'schema_version' is required", id="no-version"),
+        pytest.param(
+            _document(_string(), schema_version="1.0"), "MAJOR.MINOR.PATCH", id="not-semver"
+        ),
+        pytest.param(_document(_string(), schema_version="2.0.0"), "isn't supported", id="major-2"),
+        pytest.param(
+            _document(_string(), schema_version="1.1.0"), "isn't supported", id="newer-minor"
+        ),
+        pytest.param({"schema_version": "1.0.0"}, "'items' is required", id="items-missing"),
+        pytest.param(_document(items=None), "'items' is required", id="items-null"),
+        pytest.param(_document(items={}), "'items' must be a list", id="items-not-a-list"),
         pytest.param(_document(_string(), application=5), "'application'", id="application"),
     ],
 )
@@ -122,6 +128,11 @@ def test_a_broken_document_is_rejected_before_any_item(rest_server, document, me
     with pytest.raises(JSONImportError, match=message):
         rest_server.import_items_from_json(document)
     rest_server.put_objects.assert_not_called()
+
+
+@pytest.mark.unit
+def test_any_patch_of_a_supported_version_is_accepted(rest_server):
+    assert rest_server.import_items_from_json(_document(_string(), schema_version="1.0.7")) == 1
 
 
 @pytest.mark.unit
