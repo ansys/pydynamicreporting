@@ -854,14 +854,18 @@ class Server:
     # session and dataset object.  The user may modify these
     # objects and if they do a put on items that reference these
     # objects, they will be automatically pushed as well.
+    def create_session(self, application="Nexus Python API"):
+        session = report_objects.SessionREST()
+        session.application = application
+        session.version = "1.0"
+        session.hostname = platform.node()
+        session.platform = report_utils.enve_arch()
+        return session
+
     def get_default_session(self):
         if not self._default_session:
-            self._default_session = report_objects.SessionREST()
+            self._default_session = self.create_session()
             self._default_session_digest = ""
-            self._default_session.application = "Nexus Python API"
-            self._default_session.version = "1.0"
-            self._default_session.hostname = platform.node()
-            self._default_session.platform = report_utils.enve_arch()
         return self._default_session
 
     def set_default_session(self, session, validate_digest=False):
