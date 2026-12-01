@@ -14,7 +14,7 @@ inputs:
 
   python-version:
     description: "Python version for the build environment."
-    default: '3.13'
+    default: '3.14'
     required: false
     type: string
 
@@ -35,7 +35,7 @@ runs:
         fetch-tags: true
 
     - name: "Set up Python with uv"
-      uses: ansys/actions/_setup-python@v10.0.11
+      uses: ansys/actions/_setup-python@v11.1.3
       with:
         python-version: ${{ inputs.python-version }}
         use-cache: true

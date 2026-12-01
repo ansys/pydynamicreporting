@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -20,9 +20,13 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-DOCKER_REPO_URL = "ghcr.io/ansys-internal/adr_dev"
-DOCKER_DEV_REPO_URL = "ghcr.io/ansys-internal/adr_dev"
+DOCKER_REPO_URL = "ghcr.io/ansys/adr_dev:latest"
+DOCKER_DEV_REPO_URL = "ghcr.io/ansys/adr_dev:latest"
 DOCKER_DEFAULT_PORT = 8000
+
+# The product registers the ADR tag as the canonical 3D viewer and retains the
+# Nexus tag as a compatibility alias backed by the same web component.
+ANSYS_VIEWER_TAGS = ("ansys-adr-viewer", "ansys-nexus-viewer")
 
 LAYOUT_TYPES = (
     "Layout:basic",
