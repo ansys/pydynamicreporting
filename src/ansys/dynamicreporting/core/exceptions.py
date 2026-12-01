@@ -177,3 +177,9 @@ class InvalidFieldError(ADRException):
     """Exception raised if a field is not valid."""
 
     detail = "Field is invalid."
+
+
+class JSONImportError(ADRException):
+    """Exception raised if a JSON item import fails."""
+
+    detail = "The JSON import failed"

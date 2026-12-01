@@ -2154,3 +2154,32 @@ def test_item_payload(adr_service_query) -> None:
         print(f"Exception received: {str(e)}")
         succ = False
     assert succ
+
+
+@pytest.mark.ado_test
+def test_set_payload_image_with_png_bytes_is_unchanged() -> None:
+    from PIL import Image
+
+    png_path = os.path.join(os.path.dirname(__file__), "test_data", "aa_00_0_alpha1.png")
+    with open(png_path, "rb") as handle:
+        png_bytes = handle.read()
+    with Image.open(png_path) as image:
+        width, height = image.size
+
+    item = ro.ItemREST()
+    item.set_payload_image(png_bytes)
+
+    assert item.type == ro.ItemREST.type_img
+    assert item.fileurl == "image.png"
+    assert (item.width, item.height) == (width, height)
+    assert item.image_data.startswith(b"\x89PNG")
+    assert item.fileobj.read() == item.image_data
+
+
+@pytest.mark.ado_test
+def test_set_payload_image_rejects_an_unsupported_file_type(tmp_path) -> None:
+    gif_path = tmp_path / "picture.gif"
+    gif_path.write_bytes(b"GIF89a")
+    item = ro.ItemREST()
+    with pytest.raises(ValueError, match="gif"):
+        item.set_payload_image(str(gif_path))
