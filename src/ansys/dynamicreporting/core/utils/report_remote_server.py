@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -21,6 +21,7 @@
 # SOFTWARE.
 
 import collections
+from collections.abc import Callable
 import configparser
 import functools
 import hashlib
@@ -49,11 +50,16 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from .. import common_utils
-from ..adr_utils import build_query_url
+from ..adr_utils import build_query_url, table_attr
 from ..common_utils import PDFPageSize, populate_template
 from ..compatibility import DEFAULT_ANSYS_INSTALL_VERSION, validate_supported_server_install_version
 from ..constants import JSON_ATTR_KEYS
-from ..exceptions import ADRException, InvalidAnsysPath, UnsupportedServerVersionError
+from ..exceptions import (
+    ADRException,
+    InvalidAnsysPath,
+    JSONImportError,
+    UnsupportedServerVersionError,
+)
 from . import exceptions, filelock, report_objects, report_utils
 from .encoders import BaseEncoder
 
@@ -843,14 +849,18 @@ class Server:
     # session and dataset object.  The user may modify these
     # objects and if they do a put on items that reference these
     # objects, they will be automatically pushed as well.
+    def create_session(self, application="Nexus Python API"):
+        session = report_objects.SessionREST()
+        session.application = application
+        session.version = "1.0"
+        session.hostname = platform.node()
+        session.platform = report_utils.enve_arch()
+        return session
+
     def get_default_session(self):
         if not self._default_session:
-            self._default_session = report_objects.SessionREST()
+            self._default_session = self.create_session()
             self._default_session_digest = ""
-            self._default_session.application = "Nexus Python API"
-            self._default_session.version = "1.0"
-            self._default_session.hostname = platform.node()
-            self._default_session.platform = report_utils.enve_arch()
         return self._default_session
 
     def set_default_session(self, session, validate_digest=False):
@@ -1429,6 +1439,135 @@ class Server:
 
         for child_id_str, child_template in zip(children_id_strs, child_templates):
             self._build_templates_from_parent(child_id_str, child_template, templates_json, logger)
+
+    _IMPORT_PAYLOAD_SETTERS: dict[str, Callable[[report_objects.ItemREST, object], None]] = {
+        report_objects.ItemREST.type_str: report_objects.ItemREST.set_payload_string,
+        report_objects.ItemREST.type_html: report_objects.ItemREST.set_payload_html,
+        report_objects.ItemREST.type_tbl: report_objects.ItemREST.set_payload_table,
+        report_objects.ItemREST.type_tree: report_objects.ItemREST.set_payload_tree,
+        report_objects.ItemREST.type_img: report_objects.ItemREST.set_payload_image,
+        report_objects.ItemREST.type_anim: report_objects.ItemREST.set_payload_animation,
+        report_objects.ItemREST.type_scn: report_objects.ItemREST.set_payload_scene,
+        report_objects.ItemREST.type_file: report_objects.ItemREST.set_payload_file,
+    }
+    """Item type to the :class:`report_objects.ItemREST` payload setter.
+
+    Its keys are the item types the JSON import accepts in service mode.
+    """
+
+    def import_items_from_json(
+        self, document: str | Path | dict, *, logger: logging.Logger | None = None
+    ) -> int:
+        """Import report items from a JSON document into this server.
+
+        Backs :meth:`ansys.dynamicreporting.core.Service.import_items_from_json`,
+        which documents the format, the return value and the errors.
+
+        Parameters
+        ----------
+        document : str, pathlib.Path, or dict
+            Path to the JSON document, or the already-decoded document.
+        logger : logging.Logger, optional
+            Logger for warnings. The package logger is used when it is ``None``.
+
+        Returns
+        -------
+        int
+            Number of items created.
+        """
+        # Imported here so that importing the package doesn't load the import code.
+        from .json_item_import import build_items, load_document
+
+        # Fall back to the package logger, so warnings are never silently dropped.
+        logger = logger or logging.getLogger("ansys.dynamicreporting.core")
+        application, raw_items, base_dir = load_document(document, logger)
+        if not raw_items:
+            return 0
+        in_progress = []
+        try:
+            if application is None:
+                session = self.get_default_session()
+            else:
+                session = self.create_session(application=application)
+
+            def build(item_type, fields, attrs):
+                rest_item = self.create_item()
+                # Set directly: create_item() skips empty values, which would break
+                # parity with serverless.
+                rest_item.name = fields["name"]
+                rest_item.source = fields["source"]
+                rest_item.sequence = fields.get("sequence", 0)
+                rest_item.set_tags(fields.get("tags", ""))
+                rest_item.session = session.guid
+                payload = fields["content"]
+                if isinstance(payload, dict):
+                    # Copy, so the setter doesn't change the caller's document.
+                    # ItemREST keeps extra attributes, such as table settings,
+                    # inside the payload.
+                    payload = {**payload, **attrs}
+                # File setters open the payload file and leave it open for the upload.
+                # Track the item first, so its file is still closed if the setter
+                # fails after opening it.
+                in_progress.append(rest_item)
+                payload_setter = self._IMPORT_PAYLOAD_SETTERS[item_type]
+                payload_setter(rest_item, payload)
+                return rest_item
+
+            items = build_items(
+                raw_items,
+                build,
+                item_types=self._IMPORT_PAYLOAD_SETTERS.keys(),
+                file_types=report_objects.ItemREST.file_types,
+                extra_attrs={report_objects.ItemREST.type_tbl: table_attr + ("rowlbls", "collbls")},
+                base_dir=base_dir,
+                logger=logger,
+            )
+            # A new session goes first, so the items can point to it.
+            to_push = items if application is None else [session, *items]
+            try:
+                status = self.put_objects(to_push)
+            except Exception:
+                self._remove_imported(to_push, logger)
+                raise
+            if status != requests.codes.ok:
+                # Read before the cleanup, which can overwrite _last_error.
+                error = self._last_error
+                self._remove_imported(to_push, logger)
+                raise JSONImportError(
+                    extra_detail=f"the server rejected the import (HTTP {status}): {error}"
+                )
+        except JSONImportError:
+            raise
+        except Exception as exc:
+            logger.exception("The JSON import failed.")
+            raise JSONImportError(extra_detail=str(exc)) from exc
+        finally:
+            for rest_item in in_progress:
+                if rest_item.fileobj is not None:
+                    rest_item.fileobj.close()
+        return len(items)
+
+    def _remove_imported(self, objects: list, logger: logging.Logger) -> None:
+        """Best-effort removal of a failed JSON import. Logs a warning for each failure.
+
+        Objects are removed in reverse push order, so items go before the session
+        they point to.
+        """
+        for obj in reversed(objects):
+            # One object at a time: del_objects reports only the last failure of a batch.
+            try:
+                status = self.del_objects([obj])
+            except Exception as exc:
+                # Never let a cleanup error hide the error that caused the cleanup.
+                status = exc
+            # 404 means the object never reached the server, which needs no cleanup.
+            if status not in (requests.codes.ok, requests.codes.not_found):
+                logger.warning(
+                    "Could not remove %s %s from the partial import: %s",
+                    type(obj).__name__,
+                    obj.guid,
+                    status,
+                )
 
     def _build_template_data(self, guid, templates_data, templates, template_guid_id_map):
         curr_template = None
