@@ -2113,8 +2113,9 @@ class ADR:
 
         Notes
         -----
-        The destination is opened before rendering. An existing output file is
-        not overwritten unless rendering succeeds.
+        An existing output file is replaced only after the new PDF is fully
+        written, so a failed export leaves it unchanged. If ``filename`` is an
+        existing directory, ``IsADirectoryError`` is raised before rendering.
 
         Browser-PDF readiness waits cover ADR-owned signals such as web-component
         initialization, fonts, MathJax, Plotly, images, and videos. HTML items and
@@ -2147,6 +2148,8 @@ class ADR:
                 "At least one keyword argument must be provided to fetch the report."
             )
 
+        # Look the template up once: its GUID names the default file, and the same
+        # object is rendered below without a second lookup.
         template = Template.get(**kwargs)
         if filename is not None:
             output_path = Path(filename)
@@ -2154,32 +2157,36 @@ class ADR:
             output_path = Path(f"{template.guid}.pdf")
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
+        if output_path.is_dir():
+            raise IsADirectoryError(f"The output path '{output_path}' is an existing directory.")
+
+        pdf_stream = self._render_template_as_browser_pdf(
+            template,
+            context=context,
+            item_filter=item_filter,
+            dark_mode=dark_mode,
+            landscape=landscape,
+            margins=margins,
+            page_size=page_size,
+            width=width,
+            height=height,
+            render_timeout=render_timeout,
+        )
+
+        # Write to a temporary file in the destination folder, then move it over the
+        # destination. An existing PDF is replaced only by a complete new one, and a
+        # failed write leaves no partial file. The same folder keeps both files on one
+        # filesystem, which os.replace needs.
+        temp_file = tempfile.NamedTemporaryFile(
+            dir=output_path.parent, prefix=f"{output_path.name}.", suffix=".tmp", delete=False
+        )
         try:
-            pdf_file = output_path.open("xb")
-        except FileExistsError:
-            pdf_file = output_path.open("ab")
-            created_output = False
-        else:
-            created_output = True
-        try:
-            with pdf_file:
-                pdf_stream = self._render_template_as_browser_pdf(
-                    template,
-                    context=context,
-                    item_filter=item_filter,
-                    dark_mode=dark_mode,
-                    landscape=landscape,
-                    margins=margins,
-                    page_size=page_size,
-                    width=width,
-                    height=height,
-                    render_timeout=render_timeout,
-                )
-                pdf_file.truncate(0)
-                pdf_file.write(pdf_stream)
-        except Exception:
-            if created_output:
-                output_path.unlink(missing_ok=True)
+            with temp_file:
+                temp_file.write(pdf_stream)
+            os.replace(temp_file.name, output_path)
+        except BaseException:
+            # BaseException also covers KeyboardInterrupt and SystemExit.
+            Path(temp_file.name).unlink(missing_ok=True)
             raise
         self._logger.info(f"Successfully exported browser PDF to: {output_path}")
 
