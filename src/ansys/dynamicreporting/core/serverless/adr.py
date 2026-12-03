@@ -1280,6 +1280,9 @@ class ADR:
         ------
         FileNotFoundError
             If the file does not exist.
+        JSONImportError
+            If the file does not define a single consistent template tree,
+            or params or sort selection is invalid.
         """
         if not Path(file_path).exists():
             raise FileNotFoundError(f"The file '{file_path}' does not exist.")
@@ -1300,7 +1303,7 @@ class ADR:
 
         Raises
         ------
-        ValueError
+        JSONImportError
             If the mapping does not define a single consistent template tree,
             or params or sort selection is invalid.
         """

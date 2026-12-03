@@ -51,7 +51,6 @@ except ImportError:  # pragma: no cover
 import warnings
 import webbrowser
 
-from ansys.dynamicreporting.core.utils import exceptions as adr_utils_exceptions
 from ansys.dynamicreporting.core.utils import report_objects, report_remote_server, report_utils
 
 from .adr_item import Item
@@ -66,6 +65,7 @@ from .exceptions import (
     CannotCreateDatabaseError,
     ConnectionToServiceError,
     DatabaseDirNotProvidedError,
+    JSONImportError,
     MissingReportError,
     MissingSession,
     NotValidServer,
@@ -1106,7 +1106,7 @@ class Service:
 
         try:
             self.serverobj.load_templates(templates_json, self.logger)
-        except adr_utils_exceptions.TemplateEditorJSONLoadingError as e:
+        except JSONImportError as e:
             self.logger.error(
                 "The loaded JSON file does not conform to the schema!\nPlease check your JSON file.\n"
                 f"Error details: {e}"

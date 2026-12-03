@@ -26,6 +26,10 @@ template_editor.exceptions
 This module define all exceptions used in the code base for the template editor.
 """
 
+import warnings
+
+from ..exceptions import JSONImportError
+
 
 class DBDirNotCreatedError(RuntimeError):
     """Raised when the database directory could not be created."""
@@ -75,16 +79,30 @@ class BadRequestError(APIException):
     """Raised if there is something wrong with client's request."""
 
 
-class TemplateEditorJSONLoadingError(RuntimeError):
-    """Raised for errors when loading a JSON file for the template editor"""
-
-
 class TemplateDoesNotExist(RuntimeError):
     """Raised when the template is not found"""
 
 
 class TemplateReorderOutOfBounds(RuntimeError):
     """Raised when a template is reordered to be out of the size of the children"""
+
+
+def __getattr__(name: str) -> type[JSONImportError]:
+    """Resolve the removed ``TemplateEditorJSONLoadingError`` name to ``JSONImportError``.
+
+    Keeps ``from ...utils.exceptions import TemplateEditorJSONLoadingError`` and
+    ``except TemplateEditorJSONLoadingError`` working for external callers, with a
+    ``DeprecationWarning`` at the import or attribute access.
+    """
+    if name == "TemplateEditorJSONLoadingError":
+        warnings.warn(
+            "The 'TemplateEditorJSONLoadingError' exception is deprecated. "
+            "Use 'JSONImportError' instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return JSONImportError
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def raise_bad_request_error(response):

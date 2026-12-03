@@ -40,7 +40,11 @@ from ansys.dynamicreporting.core.compatibility import (
     product_release_to_install_version,
 )
 from ansys.dynamicreporting.core.constants import DOCKER_DEV_REPO_URL
-from ansys.dynamicreporting.core.exceptions import ADRException, UnsupportedServerVersionError
+from ansys.dynamicreporting.core.exceptions import (
+    ADRException,
+    JSONImportError,
+    UnsupportedServerVersionError,
+)
 from ansys.dynamicreporting.core.utils import exceptions as e
 from ansys.dynamicreporting.core.utils import report_download_html as rd
 from ansys.dynamicreporting.core.utils import report_objects as ro
@@ -74,7 +78,7 @@ def test_populate_template_validates_fields_before_creation(field, value):
     attributes[field] = value
     factory = Mock()
 
-    with pytest.raises((ValueError, e.TemplateEditorJSONLoadingError), match=field):
+    with pytest.raises((ValueError, JSONImportError), match=field):
         common_utils.populate_template("Template_0", attributes, None, factory)
 
     factory.assert_not_called()
@@ -166,7 +170,7 @@ def test_load_templates_rejects_malformed_tree_before_creation(monkeypatch, load
     factory = Mock(side_effect=AssertionError("Invalid templates must not be created"))
     monkeypatch.setattr(client, "_populate_template", factory)
 
-    with pytest.raises((ValueError, e.TemplateEditorJSONLoadingError), match=message):
+    with pytest.raises((ValueError, JSONImportError), match=message):
         client.load_templates(templates)
 
     factory.assert_not_called()
@@ -1799,7 +1803,7 @@ def test_check_templates_id_name(adr_service_create) -> bool:
         },
     }
     with pytest.raises(
-        e.TemplateEditorJSONLoadingError,
+        JSONImportError,
         match="The loaded JSON file has an invalid template name: 'WRONG_NAME' as the key.\n"
         "Please note that the naming convention is 'Template_{NONE_NEGATIVE_NUMBER}'",
     ):
@@ -1852,7 +1856,7 @@ def test_check_templates_parent_name(adr_service_create) -> bool:
         },
     }
     with pytest.raises(
-        e.TemplateEditorJSONLoadingError,
+        JSONImportError,
         match=(
             "The loaded JSON file has an invalid template name: 'WRONG_NAME' "
             "that does not have the correct name convention under the key: 'parent' of 'Template_1'\n"
@@ -1910,7 +1914,7 @@ def test_check_templates_children_name(adr_service_create) -> bool:
         },
     }
     with pytest.raises(
-        e.TemplateEditorJSONLoadingError,
+        JSONImportError,
         match=(
             "The loaded JSON file has an invalid template name: 'WRONG_NAME' "
             "that does not have the correct name convention under the key: 'children' of 'Template_0'\n"
@@ -1966,7 +1970,7 @@ def test_check_templates_missing_necessary_key(adr_service_create) -> bool:
         },
     }
     with pytest.raises(
-        e.TemplateEditorJSONLoadingError,
+        JSONImportError,
         match=(
             "The loaded JSON file is missing a necessary key: 'name'\n"
             "Please check the entries under 'Template_0'."
@@ -2098,7 +2102,7 @@ def test_check_templates_report_type(adr_service_create) -> bool:
         },
     }
     with pytest.raises(
-        e.TemplateEditorJSONLoadingError,
+        JSONImportError,
         match=("The loaded JSON file has an invalid 'report_type' value: 'Layout:WRONG'"),
     ):
         server.load_templates(templates_json)
@@ -2150,7 +2154,7 @@ def test_check_templates_item_filter_parts(adr_service_create) -> bool:
         },
     }
     with pytest.raises(
-        e.TemplateEditorJSONLoadingError,
+        JSONImportError,
         match=(
             "The loaded JSON file does not follow the correct item_filter convention!\n"
             "Each part should be divided by '|', while the input is 'A|d_name|cont' under 'Template_0', which does not have 4 '|'s"
@@ -2205,7 +2209,7 @@ def test_check_templates_item_filter_part0(adr_service_create) -> bool:
         },
     }
     with pytest.raises(
-        e.TemplateEditorJSONLoadingError,
+        JSONImportError,
         match=(
             "The loaded JSON file does not follow the correct item_filter convention!\n"
             "The first part of the filter can only be 'A' or 'O', while the first part of the input is 'W' under 'Template_0'"
@@ -2260,7 +2264,7 @@ def test_check_templates_item_filter_part1(adr_service_create) -> bool:
         },
     }
     with pytest.raises(
-        e.TemplateEditorJSONLoadingError,
+        JSONImportError,
         match=re.escape(
             "The loaded JSON file does not follow the correct item_filter convention!\n"
             "The second part of the filter can only be '['i_', 's_', 'd_', 't_']', while the second part of the input is 'w_name' under 'Template_0'"

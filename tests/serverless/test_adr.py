@@ -36,9 +36,9 @@ from ansys.dynamicreporting.core.exceptions import (
     ADRException,
     ImproperlyConfiguredError,
     InvalidPath,
+    JSONImportError,
 )
 from ansys.dynamicreporting.core.serverless import ADR, PDFPageSize
-from ansys.dynamicreporting.core.utils.exceptions import TemplateEditorJSONLoadingError
 
 
 def _enve_modules() -> dict[str, object]:
@@ -1735,7 +1735,7 @@ def test_load_templates_rolls_back_invalid_child(adr_serverless):
     templates["Template_3"]["report_type"] = "Layout:invalid"
     existing_guids = set(Template.filter().values_list("guid", flat=True))
 
-    with pytest.raises(TemplateEditorJSONLoadingError, match="invalid 'report_type'"):
+    with pytest.raises(JSONImportError, match="invalid 'report_type'"):
         adr_serverless.load_templates(templates)
 
     assert set(Template.filter().values_list("guid", flat=True)) == existing_guids
