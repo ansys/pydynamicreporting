@@ -1402,7 +1402,7 @@ class Server:
 
         self.load_templates(templates_json)
 
-    def load_templates(self, templates: dict, logger=None):
+    def load_templates(self, templates: dict, logger: logging.Logger | None = None) -> None:
         """
         Load templates from a Python dict.
 
@@ -1421,8 +1421,12 @@ class Server:
         return populate_template(id_str, attr, parent_template, self.create_template, logger)
 
     def _build_templates_from_parent(
-        self, parent_id_str, parent_template, templates_json, logger=None
-    ):
+        self,
+        parent_id_str: str,
+        parent_template: report_objects.TemplateREST,
+        templates_json: dict,
+        logger: logging.Logger | None = None,
+    ) -> None:
         children_id_strs = templates_json[parent_id_str]["children"]
         if not children_id_strs:
             return

@@ -33,6 +33,7 @@ Install resolution uses four distinct path and version concepts:
   package version.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 import logging
@@ -40,12 +41,18 @@ import os
 from pathlib import Path
 import platform
 import re
+from typing import TYPE_CHECKING
 
 import bleach
 
 from .compatibility import AUTO_DETECT_INSTALL_VERSIONS, DEFAULT_ANSYS_INSTALL_VERSION
 from .constants import JSON_NECESSARY_KEYS, JSON_TEMPLATE_KEYS, REPORT_TYPES
 from .exceptions import InvalidAnsysPath, JSONImportError
+
+if TYPE_CHECKING:
+    # Only for type hints: report_objects imports this module at runtime.
+    from .serverless.template import Template
+    from .utils.report_objects import TemplateREST
 
 logger = logging.getLogger(__name__)
 
@@ -375,7 +382,7 @@ def get_install_info(
     return resolved_install.install_dir, resolved_install.version
 
 
-def _check_template_name_convention(template_name):
+def _check_template_name_convention(template_name: str | None) -> bool:
     if template_name is None:
         return True
     if not isinstance(template_name, str):
@@ -384,7 +391,9 @@ def _check_template_name_convention(template_name):
     return len(parts) == 2 and parts[0] == "Template" and parts[1].isdigit()
 
 
-def _check_template(template_id_str, template_attr, logger=None):
+def _check_template(
+    template_id_str: str, template_attr: dict, logger: logging.Logger | None = None
+) -> None:
     if not isinstance(template_attr, dict):
         raise JSONImportError(f"The entries under '{template_id_str}' must be a dictionary.")
     # Check template_id_str
@@ -462,7 +471,7 @@ def _check_template(template_id_str, template_attr, logger=None):
                 )
 
 
-def validate_template_tree(templates, logger=None):
+def validate_template_tree(templates: dict, logger: logging.Logger | None = None) -> str:
     """Validate the structure and links of a template tree before persistence.
 
     Field values such as ``params`` and ``sort_selection`` are not checked here; the
@@ -547,7 +556,14 @@ def validate_template_tree(templates, logger=None):
     return root_id
 
 
-def populate_template(id_str, attr, parent_template, create_template_func, logger=None, *args):
+def populate_template(
+    id_str: str,
+    attr: dict,
+    parent_template: "Template | TemplateREST | None",
+    create_template_func: Callable[..., "Template | TemplateREST"],
+    logger: logging.Logger | None = None,
+    *args: object,
+) -> "Template | TemplateREST":
     # The loaders run validate_template_tree on the whole tree first, so ``attr`` is
     # already checked. ``logger`` is accepted for existing callers and is unused.
     template = create_template_func(
