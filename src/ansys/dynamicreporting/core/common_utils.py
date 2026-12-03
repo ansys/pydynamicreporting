@@ -35,7 +35,6 @@ Install resolution uses four distinct path and version concepts:
 
 from dataclasses import dataclass
 from enum import Enum
-import json
 import logging
 import os
 from pathlib import Path
@@ -462,31 +461,19 @@ def _check_template(template_id_str, template_attr, logger=None):
                     f"while the second part of the input is '{parts[1]}' under '{template_id_str}'"
                 )
 
-    params = template_attr.get("params")
-    if params is not None and not isinstance(params, dict):
-        raise JSONImportError(f"The 'params' entry under '{template_id_str}' must be a dictionary.")
-    try:
-        json.dumps(params)
-    except (TypeError, ValueError) as error:
-        raise JSONImportError(
-            f"The 'params' entry under '{template_id_str}' must be JSON-serializable."
-        ) from error
 
-    sort_selection = template_attr.get("sort_selection", "")
-    if not isinstance(sort_selection, str) or sort_selection not in ("", "all", "first", "last"):
-        raise JSONImportError(
-            f"The 'sort_selection' entry under '{template_id_str}' must be empty, "
-            "'all', 'first', or 'last'."
-        )
+def validate_template_tree(templates, logger=None):
+    """Validate the structure and links of a template tree before persistence.
 
-
-def validate_template_tree(templates):
-    """Validate all template attributes and links before persistence.
+    Field values such as ``params`` and ``sort_selection`` are not checked here; the
+    template model setters validate them when the templates are populated.
 
     Parameters
     ----------
     templates : dict
         JSON-compatible mapping of template IDs to attributes.
+    logger : logging.Logger, optional
+        Logger that receives a warning for each unknown key in a template entry.
 
     Returns
     -------
@@ -500,19 +487,19 @@ def validate_template_tree(templates):
     """
     if not isinstance(templates, dict):
         raise JSONImportError("Templates must be a dictionary.")
+    # Check every entry first, so a malformed entry is reported as such instead of
+    # as a missing root.
+    for template_id, attributes in templates.items():
+        _check_template(template_id, attributes, logger)
+
     root_ids = [
-        template_id
-        for template_id, attributes in templates.items()
-        if isinstance(attributes, dict) and "parent" in attributes and attributes["parent"] is None
+        template_id for template_id, attributes in templates.items() if attributes["parent"] is None
     ]
     if not root_ids:
         raise JSONImportError("No report or root template found in the provided templates.")
     if len(root_ids) != 1:
         raise JSONImportError("The provided templates must contain exactly one root template.")
     root_id = root_ids[0]
-
-    for template_id, attributes in templates.items():
-        _check_template(template_id, attributes)
 
     child_parents = {}
     for template_id, attributes in templates.items():
@@ -561,7 +548,8 @@ def validate_template_tree(templates):
 
 
 def populate_template(id_str, attr, parent_template, create_template_func, logger=None, *args):
-    _check_template(id_str, attr, logger)
+    # The loaders run validate_template_tree on the whole tree first, so ``attr`` is
+    # already checked. ``logger`` is accepted for existing callers and is unused.
     template = create_template_func(
         *args, name=attr["name"], parent=parent_template, report_type=attr["report_type"]
     )

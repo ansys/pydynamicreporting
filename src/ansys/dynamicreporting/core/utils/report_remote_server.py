@@ -1411,7 +1411,7 @@ class Server:
         templates : dict
             A dictionary containing the templates to load. Ideally, it is supposed to be converted from JSON.
         """
-        root_id_str = common_utils.validate_template_tree(templates)
+        root_id_str = common_utils.validate_template_tree(templates, logger)
         root_attr = templates[root_id_str]
         root_template = self._populate_template(root_id_str, root_attr, None, logger)
         self.put_objects(root_template)

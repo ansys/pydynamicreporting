@@ -1282,7 +1282,11 @@ class ADR:
             If the file does not exist.
         JSONImportError
             If the file does not define a single consistent template tree,
-            or params or sort selection is invalid.
+            or a template entry is invalid.
+        TypeError
+            If the ``params`` of a template is not a dictionary.
+        ValueError
+            If the ``sort_selection`` of a template is invalid.
         """
         if not Path(file_path).exists():
             raise FileNotFoundError(f"The file '{file_path}' does not exist.")
@@ -1305,9 +1309,13 @@ class ADR:
         ------
         JSONImportError
             If the mapping does not define a single consistent template tree,
-            or params or sort selection is invalid.
+            or a template entry is invalid.
+        TypeError
+            If the ``params`` of a template is not a dictionary.
+        ValueError
+            If the ``sort_selection`` of a template is invalid.
         """
-        root_id_str = validate_template_tree(templates)
+        root_id_str = validate_template_tree(templates, self._logger)
         with transaction.atomic():
             root_attr = templates[root_id_str]
             root_template = self._populate_template(root_id_str, root_attr, None)
