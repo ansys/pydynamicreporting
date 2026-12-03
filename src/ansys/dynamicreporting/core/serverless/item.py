@@ -310,22 +310,44 @@ class FileValidator(StringContent):
         return file_str
 
 
+# Pillow image modes that ``Image.save`` can store as PNG. The Pillow PNG documentation
+# lists 1, L, LA, I, P, RGB and RGBA. ``report_utils.png_compatible_image`` converts
+# ``I`` to ``I;16`` before saving, so both are accepted.
+PNG_STORABLE_MODES = frozenset({"1", "L", "LA", "I", "I;16", "P", "RGB", "RGBA"})
+
+
 class ImageContent(FileValidator):
     """Validator for image payloads, including enhanced images."""
 
     ENHANCED_EXT = ENHANCED_IMAGE_EXTENSIONS
     ALLOWED_EXT = IMAGE_EXTENSIONS
 
-    def process(self, value, obj):
-        """Validate an image file and record its metadata."""
+    def process(self, value: str, obj: "Image") -> str:
+        """Validate an image file and record its metadata.
+
+        Raises
+        ------
+        ADRException
+            If the image is not enhanced and its Pillow mode cannot be stored as
+            PNG, for example ``F``, ``CMYK`` or ``YCbCr``.
+        """
         file_str = super().process(value, obj)
         with obj._file.open(mode="rb") as f:
             img_bytes = f.read()
         image = PILImage.open(io.BytesIO(img_bytes))
         obj._width, obj._height = image.size
+        image_mode = image.mode
         obj._enhanced = obj._file_ext in self.ENHANCED_EXT and bool(is_enhanced(image))
         with suppress(OSError):
             image.close()
+        # Enhanced images keep their original format, so only the others need a PNG mode.
+        # Example message: "The image mode 'F' cannot be stored as PNG. Supported modes
+        # are: 1, I, I;16, L, LA, P, RGB, RGBA." (the modes are sorted for a stable text).
+        if not obj._enhanced and image_mode not in PNG_STORABLE_MODES:
+            raise ADRException(
+                f"The image mode '{image_mode}' cannot be stored as PNG. "
+                f"Supported modes are: {', '.join(sorted(PNG_STORABLE_MODES))}."
+            )
         return file_str
 
 
@@ -981,14 +1003,14 @@ class Image(FilePayloadMixin, Item):
         self._orm_instance.payloadfile = f"{self.guid}_image.{target_ext}"
         # Save the image
         if self._file_ext != target_ext and target_ext == "png":
-            # Convert to PNG format
-            self._file_ext = target_ext
+            # Convert to PNG format. The file extension is updated only after the
+            # conversion succeeds: if it fails, the item is unchanged and a retry
+            # fails the same way instead of storing the original bytes as a ".png".
             try:
-                report_utils.png_compatible_image(image).save(
-                    self.file_path, format=self._file_ext.upper()
-                )
+                report_utils.png_compatible_image(image).save(self.file_path, format="PNG")
             except OSError as e:
-                raise ADRException(f"Error converting image to {self._file_ext}: {e}") from e
+                raise ADRException(f"Error converting image to {target_ext}: {e}") from e
+            self._file_ext = target_ext
         else:  # save image as is (if enhanced or already PNG)
             self._save_file(self.file_path, img_bytes)
         with suppress(OSError):
