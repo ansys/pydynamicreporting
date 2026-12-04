@@ -693,7 +693,7 @@ def test_export_browser_pdf_renders_live_report_url(tmp_path, monkeypatch) -> No
 def test_export_browser_pdf_requires_file_name() -> None:
     server = r.Server()
 
-    with pytest.raises(ADRException, match="non-empty file_name"):
+    with pytest.raises(ADRException, match="non-empty filename"):
         server.export_report_as_browser_pdf(report_guid="report-guid", file_name="")
 
 

@@ -48,7 +48,7 @@ import warnings
 import webbrowser
 
 from ansys.dynamicreporting.core.adr_utils import build_query_url, in_ipynb
-from ansys.dynamicreporting.core.common_utils import PDFPageSize
+from ansys.dynamicreporting.core.common_utils import PDFPageSize, renamed_parameter
 from ansys.dynamicreporting.core.utils import report_objects
 
 LOGGER = logging.getLogger(__name__)
@@ -635,9 +635,10 @@ class Report:
             iframe = None
         return iframe
 
+    @renamed_parameter("file_name", "filename", since="1.1.0", removed_in="2.0")
     def export_pdf(
         self,
-        file_name: str = "",
+        filename: str = "",
         query_params: dict | None = None,
         item_filter: str | None = None,
         page: list | None = None,
@@ -649,8 +650,12 @@ class Report:
 
         Parameters
         ----------
-        file_name : str
+        filename : str
             Path and filename for the PDF file to export.
+
+            .. versionchanged:: 1.1.0
+                Renamed from ``file_name``, which still works as a deprecated
+                keyword until 2.0.
         query_params : dict, optional
             Dictionary for parameters to apply to report template. Default: None
         item_filter: str, optional
@@ -678,7 +683,7 @@ class Report:
             adr_service = adr.Service(ansys_installation = r'C:\\Program Files\\ANSYS Inc\\v261')
             ret = adr_service.connect()
             my_report = adr_service.get_report(report_name = "My Top Report")
-            succ = my_report.export_pdf(file_name=r'D:\\tmp\\myreport.pdf', query_params = {"colormode": "dark"})
+            succ = my_report.export_pdf(filename=r'D:\\tmp\\myreport.pdf', query_params = {"colormode": "dark"})
             succ2 = my_report.export_pdf(filename=r'D:\\tmp\\onlyimages.pdf', item_filter = 'A|i_type|cont|image;')
         """
         success = False  # pragma: no cover
@@ -694,7 +699,7 @@ class Report:
                 query_params = {}
             self.service.serverobj.export_report_as_pdf(
                 report_guid=self.report.guid,
-                file_name=file_name,
+                filename=filename,
                 query=query_params,
                 item_filter=item_filter,
                 page=page,
@@ -710,7 +715,8 @@ class Report:
             # the boolean return value.
             failure_message = f"Can not export pdf report: {str(e)}"
             report_logger.error(failure_message)
-            warnings.warn(failure_message, UserWarning, stacklevel=2)
+            # 3, not 2: the renamed_parameter decorator adds a frame above this method.
+            warnings.warn(failure_message, UserWarning, stacklevel=3)
         return success
 
     def export_html(
@@ -787,9 +793,10 @@ class Report:
             warnings.warn(failure_message, UserWarning, stacklevel=2)
         return success
 
+    @renamed_parameter("file_name", "filename", since="1.1.0", removed_in="2.0")
     def export_browser_pdf(
         self,
-        file_name: str,
+        filename: str,
         *,
         query_params: dict | None = None,
         item_filter: str | None = None,
@@ -814,8 +821,12 @@ class Report:
 
         Parameters
         ----------
-        file_name : str
+        filename : str
             Path and filename for the PDF file to export.
+
+            .. versionchanged:: 1.1.0
+                Renamed from ``file_name``, which still works as a deprecated
+                keyword until 2.0.
         query_params : dict, optional
             Dictionary for parameters to apply to the report template.
             These values are forwarded as report-generation URL
@@ -857,7 +868,7 @@ class Report:
             adr_service = adr.Service(ansys_installation = r'C:\\Program Files\\ANSYS Inc\\v271')
             ret = adr_service.connect(url = "http://localhost:8000", username = "nexus", password = "cei")
             my_report = adr_service.get_report(report_name = "My Top Report")
-            succ = my_report.export_browser_pdf(file_name = r'D:\\tmp\\myreport.pdf', query_params = {"colormode": "dark"}, landscape = True)
+            succ = my_report.export_browser_pdf(filename = r'D:\\tmp\\myreport.pdf', query_params = {"colormode": "dark"}, landscape = True)
         """
         report_logger = self._get_report_logger()
         if self.service is None:
@@ -871,7 +882,7 @@ class Report:
                 query_params = {}
             self.service.serverobj.export_report_as_browser_pdf(
                 self.report.guid,
-                file_name,
+                filename,
                 query=query_params,
                 item_filter=item_filter,
                 landscape=landscape,
@@ -892,7 +903,8 @@ class Report:
             # readiness step timed out) to a caller who only checks the boolean return value.
             failure_message = f"Can not export browser pdf report: {str(e)}"
             report_logger.error(failure_message)
-            warnings.warn(failure_message, UserWarning, stacklevel=2)
+            # 3, not 2: the renamed_parameter decorator adds a frame above this method.
+            warnings.warn(failure_message, UserWarning, stacklevel=3)
             return False
 
     def export_json(self, json_file_path: str) -> None:

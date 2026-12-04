@@ -183,18 +183,20 @@ Input arguments:
 -  query (dictionary) - a dictionary of query parameters to add to the
    report URL.
 
-**serverobj.export_report_as_pdf(report_guid, file_name, delay=5000)**
+**serverobj.export_report_as_pdf(report_guid, filename, delay=5000)**
 
 Save a PDF rendering of the Ansys Dynamic Reporting report with the GUID specified by the
 argument "report_guid". The name of the PDF file is specified by the
-argument "file_name". Note: if there is an error, this method will throw
+argument "filename". Note: if there is an error, this method will throw
 an exception. This is the equivalent of displaying the report with the
 query 'print=pdf' included in the report URL.
 
 Input arguments:
 
 -  report guid (string) - the guid of the report to be saved as PDF.
--  file_name (string) - the name of the target PDF file.
+-  filename (string) - the name of the target PDF file. Before 1.1.0,
+   this argument was named "file_name", which still works as a
+   deprecated keyword until 2.0.
 -  delay (int) - number of milliseconds to wait for the report to load
    before downloading it. Default is 5000ms. Optional.
 

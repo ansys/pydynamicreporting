@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The default ADR install version is now 27.2 (`272`). When no installation or
   version is given, install discovery probes 27.2, then 27.1, then 26.1.
 
+### Deprecated
+
+- The `file_name` parameter of `Report.export_pdf()`, `Report.export_browser_pdf()`,
+  `Server.export_report_as_pdf()`, `Server.export_report_as_browser_pdf()`, and
+  `Server.export_report_as_pptx()` is renamed to `filename`. `file_name` is deprecated since
+  1.1.0 and will be removed in 2.0. Passing it by keyword still works and issues a
+  `DeprecationWarning`; passing both raises `TypeError`.
+
 ### Fixed
 
 - Browser-PDF export wraps tree labels and values, including long identifiers,

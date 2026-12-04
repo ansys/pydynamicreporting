@@ -31,7 +31,7 @@ service that hosts the report, and call
 
    report = service.get_report(report_name="Simulation Summary")
    exported = report.export_browser_pdf(
-       file_name=r"C:\reports\simulation-summary.pdf",
+       filename=r"C:\reports\simulation-summary.pdf",
        query_params={"colormode": "dark"},
        item_filter="A|i_tags|cont|project=wing;",
        landscape=True,
@@ -66,7 +66,7 @@ For a custom page, set ``page_size=None`` and provide both ``width`` and
 .. code-block:: python
 
    exported = report.export_browser_pdf(
-       file_name=r"C:\reports\custom-size.pdf",
+       filename=r"C:\reports\custom-size.pdf",
        page_size=None,
        width="320mm",
        height="450mm",
@@ -102,7 +102,7 @@ finishing within ``render_timeout``) is not visible unless you capture it:
 
      with warnings.catch_warnings(record=True) as caught:
          warnings.simplefilter("always")
-         exported = report.export_browser_pdf(file_name=r"C:\reports\summary.pdf")
+         exported = report.export_browser_pdf(filename=r"C:\reports\summary.pdf")
      if not exported:
          raise RuntimeError(str(caught[-1].message))
 

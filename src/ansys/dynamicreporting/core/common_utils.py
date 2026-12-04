@@ -33,13 +33,17 @@ Install resolution uses four distinct path and version concepts:
   package version.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
+import functools
 import logging
 import os
 from pathlib import Path
 import platform
 import re
+from typing import ParamSpec, TypeVar
+import warnings
 
 import bleach
 
@@ -542,3 +546,81 @@ def check_list_for_html(value_list, key):
             check_list_for_html(item, key)
         else:
             continue
+
+
+def warn_deprecated(
+    old: str, new: str, *, since: str, removed_in: str, stacklevel: int = 3
+) -> None:
+    """Emit a ``DeprecationWarning`` that names the replacement.
+
+    Parameters
+    ----------
+    old : str
+        What is deprecated, as it reads at the start of the message, for
+        example ``"'ADR.load_templates'"`` or ``"The 'file_name' parameter"``.
+    new : str
+        The replacement, for example ``"'ADR.import_templates_from_json'"``.
+    since : str
+        Release that deprecated ``old``.
+    removed_in : str
+        Release that removes ``old``.
+    stacklevel : int, optional
+        Passed to :func:`warnings.warn`. The default, ``3``, points the warning
+        at the code that called the deprecated function.
+    """
+    warnings.warn(
+        f"{old} is deprecated since {since} and will be removed in {removed_in}. "
+        f"Use {new} instead.",
+        DeprecationWarning,
+        stacklevel=stacklevel,
+    )
+
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+def renamed_parameter(
+    old: str, new: str, *, since: str, removed_in: str
+) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
+    """Keep accepting a renamed keyword argument under its old name, with a warning.
+
+    The decorated function keeps its new signature. A call that passes ``old``
+    by keyword gets a ``DeprecationWarning`` and the value is passed on as
+    ``new``. Passing both raises ``TypeError``.
+
+    Parameters
+    ----------
+    old : str
+        The deprecated parameter name.
+    new : str
+        The parameter name that replaces it.
+    since : str
+        Release that deprecated ``old``.
+    removed_in : str
+        Release that removes ``old``.
+
+    Returns
+    -------
+    callable
+        The decorator.
+    """
+
+    def decorator(func: Callable[_P, _R]) -> Callable[_P, _R]:
+        @functools.wraps(func)
+        def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+            if old in kwargs:
+                if new in kwargs:
+                    raise TypeError(
+                        f"{func.__qualname__}() got both '{new}' and its deprecated "
+                        f"alias '{old}'. Pass '{new}' only."
+                    )
+                warn_deprecated(
+                    f"The '{old}' parameter", f"'{new}'", since=since, removed_in=removed_in
+                )
+                kwargs[new] = kwargs.pop(old)
+            return func(*args, **kwargs)
+
+        return wrapper
+
+    return decorator

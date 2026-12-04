@@ -1160,10 +1160,11 @@ class Server:
             ansys_version=ansys_version,
         )
 
+    @common_utils.renamed_parameter("file_name", "filename", since="1.1.0", removed_in="2.0")
     def export_report_as_browser_pdf(
         self,
         report_guid,
-        file_name,
+        filename,
         *,
         query=None,
         item_filter=None,
@@ -1191,8 +1192,12 @@ class Server:
         ----------
         report_guid : str
             The GUID of the report to export.
-        file_name : str
+        filename : str
             The name of the output PDF file.
+
+            .. versionchanged:: 1.1.0
+                Renamed from ``file_name``, which still works as a deprecated
+                keyword until 2.0.
         query : dict, optional
             A dictionary of query parameters to include in the report generation request.
             These play the same role on the remote-service side that ``context`` does
@@ -1225,14 +1230,14 @@ class Server:
             binary. This remote-service path renders the live report URL in a local headless browser
             using that product-shipped browser binary, so it does not rely on a separately installed one.
         """
-        if not file_name:
-            raise ADRException("A non-empty file_name must be provided for browser PDF export.")
+        if not filename:
+            raise ADRException("A non-empty filename must be provided for browser PDF export.")
 
         # Copy the caller's query dictionary so the browser-specific ``print='pdf'`` flag does
         # not leak back into the caller's reusable request configuration.
         browser_query = dict(query or {})
         browser_query["print"] = "pdf"
-        output_path = Path(os.path.abspath(file_name))
+        output_path = Path(os.path.abspath(filename))
 
         try:
             # Import lazily so regular server workflows do not pay the Playwright import cost
@@ -1270,10 +1275,11 @@ class Server:
             logger.debug("Browser PDF export failed.", exc_info=True)
             raise ADRException("Browser PDF export failed.") from exc
 
+    @common_utils.renamed_parameter("file_name", "filename", since="1.1.0", removed_in="2.0")
     def export_report_as_pdf(
         self,
         report_guid,
-        file_name,
+        filename,
         query=None,
         item_filter=None,
         page=None,
@@ -1286,7 +1292,7 @@ class Server:
             query = {}
         query["print"] = "pdf"
         url = self.build_url_with_query(report_guid, query, item_filter)
-        file_path = os.path.abspath(file_name)
+        file_path = os.path.abspath(filename)
         if parent is not None and _load_qt():
             from .report_download_pdf import NexusPDFSave
 
@@ -1310,14 +1316,20 @@ class Server:
             cmd, use_software_gl=True, exec_basis=exec_basis, ansys_version=ansys_version
         )
 
-    def export_report_as_pptx(self, report_guid, file_name, query=None):
+    @common_utils.renamed_parameter("file_name", "filename", since="1.1.0", removed_in="2.0")
+    def export_report_as_pptx(self, report_guid, filename, query=None):
         """Method to export a report template with guid of report_guid as a pptx file of
-        name file_name."""
+        name filename.
+
+        .. versionchanged:: 1.1.0
+            ``file_name`` was renamed to ``filename``. ``file_name`` still works as
+            a deprecated keyword until 2.0.
+        """
         if query is None:
             query = {}
         query["format"] = "pptx"
         url = self.build_url_with_query(report_guid, query, rest_api=True)
-        self._download_report(url, file_name)
+        self._download_report(url, filename)
 
     def get_pptx_from_report(self, report_guid, directory_name=None, query=None):
         """
