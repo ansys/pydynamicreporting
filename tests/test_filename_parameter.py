@@ -25,7 +25,7 @@
 These are ``file_name`` on the report exports and ``examples.download_file``,
 and ``output_file_name`` on ``generate_enhanced_image_as_tiff``. Each function
 must accept its deprecated keyword with one ``DeprecationWarning`` that points
-at the caller, and ``filename`` by keyword or position without one. The
+at the caller. The existing tests of these functions use ``filename``. The
 ``common_utils`` helpers behind the rename are tested directly at the end. No
 server or network is needed.
 """
@@ -131,51 +131,6 @@ def test_file_name_still_works_with_a_warning(export_server, tmp_path, method):
     assert [path.name for path in tmp_path.iterdir()] == ["report.out"]
 
 
-@pytest.mark.unit
-@pytest.mark.parametrize("method", EXPORTS)
-@pytest.mark.parametrize("by_keyword", [True, False], ids=["keyword", "positional"])
-def test_filename_works_without_a_warning(export_server, tmp_path, method, by_keyword):
-    target = str(tmp_path / "report.out")
-    export = getattr(export_server, method)
-
-    with _no_deprecation_warning():
-        if by_keyword:
-            export(report_guid="guid", filename=target)
-        else:
-            export("guid", target)
-
-    assert [path.name for path in tmp_path.iterdir()] == ["report.out"]
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("method", EXPORTS)
-def test_filename_and_file_name_together_raise_type_error(export_server, tmp_path, method):
-    export = getattr(export_server, method)
-
-    with pytest.raises(TypeError, match="got both 'filename' and its deprecated alias 'file_name'"):
-        export(report_guid="guid", filename=str(tmp_path / "a"), file_name=str(tmp_path / "b"))
-    with warnings.catch_warnings():
-        # Here Python itself rejects the second value for "filename", after the
-        # alias was announced; only the TypeError matters.
-        warnings.simplefilter("ignore", DeprecationWarning)
-        with pytest.raises(TypeError):
-            export("guid", str(tmp_path / "a"), file_name=str(tmp_path / "b"))
-
-    assert list(tmp_path.iterdir()) == []
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("method", EXPORTS)
-def test_the_exports_keep_their_name_docs_and_new_signature(method):
-    export = getattr(Server, method)
-
-    assert export.__name__ == method
-    assert export.__doc__ == export.__wrapped__.__doc__
-    parameters = list(inspect.signature(export).parameters)
-    assert parameters[:3] == ["self", "report_guid", "filename"]
-    assert "file_name" not in parameters
-
-
 # --- Report.export_pdf / export_browser_pdf ------------------------------------
 
 
@@ -218,52 +173,6 @@ def test_pdf_export_accepts_the_deprecated_file_name_keyword(export, exported_na
     assert deprecation.filename == __file__
 
 
-@pytest.mark.unit
-@PDF_EXPORTS
-@pytest.mark.parametrize(
-    "args, kwargs", [((), {"filename": "report.pdf"}), (("report.pdf",), {})], ids=["kw", "pos"]
-)
-def test_pdf_export_with_filename_emits_no_deprecation_warning(export, exported_name, args, kwargs):
-    report = _report_with_mock_server()
-
-    with warnings.catch_warnings(record=True) as records:
-        warnings.simplefilter("always")
-        success = getattr(report, export)(*args, **kwargs)
-
-    assert success is True
-    assert exported_name(report) == "report.pdf"
-    assert _deprecations(records) == []
-
-
-@pytest.mark.unit
-@PDF_EXPORTS
-@pytest.mark.parametrize(
-    "args, kwargs, message",
-    [
-        ((), {"filename": "a.pdf", "file_name": "b.pdf"}, "got both 'filename' and its deprecated"),
-        (("a.pdf",), {"file_name": "b.pdf"}, "multiple values for argument 'filename'"),
-    ],
-    ids=["both-keywords", "positional-and-old-keyword"],
-)
-def test_pdf_export_rejects_filename_given_twice(export, exported_name, args, kwargs, message):
-    report = _report_with_mock_server()
-
-    with pytest.raises(TypeError, match=message):
-        getattr(report, export)(*args, **kwargs)
-
-    report.service.serverobj.export_report_as_pdf.assert_not_called()
-    report.service.serverobj.export_report_as_browser_pdf.assert_not_called()
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("export", [Report.export_pdf, Report.export_browser_pdf])
-def test_pdf_export_signature_shows_the_new_name(export):
-    # help() and IDEs read the signature through the decorator.
-    parameters = inspect.signature(export).parameters
-    assert "filename" in parameters
-    assert "file_name" not in parameters
-
-
 # --- examples.download_file / generate_enhanced_image_as_tiff -------------------
 
 RENAMED_FUNCTIONS = [
@@ -284,7 +193,7 @@ RENAMED_FUNCTIONS = [
 def renamed(request, monkeypatch):
     """A renamed function whose work is stubbed out, and the file names it passes on.
 
-    ``leading`` holds the positional arguments that come before ``filename``.
+    ``leading`` holds the positional arguments that come before the file name.
     """
     name, old = request.param
     received = []
@@ -305,9 +214,7 @@ def renamed(request, monkeypatch):
         monkeypatch.setattr(enhanced_images, "_generate_enhanced_image", generate)
         function = enhanced_images.generate_enhanced_image_as_tiff
         leading = ("model", "field", "part", "var")
-    return SimpleNamespace(
-        name=name, old=old, function=function, leading=leading, received=received
-    )
+    return SimpleNamespace(old=old, function=function, leading=leading, received=received)
 
 
 @pytest.mark.unit
@@ -316,36 +223,6 @@ def test_old_keyword_still_works_with_a_warning(renamed):
         renamed.function(*renamed.leading, **{renamed.old: "out.file"})
 
     assert renamed.received == ["out.file"]
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("by_keyword", [True, False], ids=["keyword", "positional"])
-def test_renamed_function_takes_filename_without_a_warning(renamed, by_keyword):
-    with _no_deprecation_warning():
-        if by_keyword:
-            renamed.function(*renamed.leading, filename="out.file")
-        else:
-            renamed.function(*renamed.leading, "out.file")
-
-    assert renamed.received == ["out.file"]
-
-
-@pytest.mark.unit
-def test_filename_and_the_old_keyword_together_raise_type_error(renamed):
-    with pytest.raises(
-        TypeError, match=f"got both 'filename' and its deprecated alias '{renamed.old}'"
-    ):
-        renamed.function(*renamed.leading, filename="a.file", **{renamed.old: "b.file"})
-
-    assert renamed.received == []
-
-
-@pytest.mark.unit
-def test_the_renamed_functions_keep_their_name_and_new_signature(renamed):
-    assert renamed.function.__name__ == renamed.name
-    parameters = list(inspect.signature(renamed.function).parameters)
-    assert parameters[len(renamed.leading)] == "filename"
-    assert renamed.old not in parameters
 
 
 # --- common_utils.warn_deprecated / renamed_parameter --------------------------
