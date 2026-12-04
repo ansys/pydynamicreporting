@@ -83,3 +83,4 @@ local_docs/
 *.code-workspace
 /.codex
 .python-version
+/htmltest
