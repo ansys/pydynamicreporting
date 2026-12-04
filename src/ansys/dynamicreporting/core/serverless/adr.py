@@ -61,7 +61,7 @@ from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management import call_command
 from django.core.management.utils import get_random_secret_key
-from django.db import DatabaseError, connections
+from django.db import DatabaseError, connections, transaction
 from django.http import HttpRequest
 
 from .base import ObjectSet
@@ -70,7 +70,12 @@ from .item import Dataset, FilePayloadMixin, Item, Session, Table
 from .template import PPTXLayout, Template
 from ..adr_utils import get_logger
 from ..compatibility import get_compatibility_warning_for_install_version
-from ..common_utils import PDFPageSize, populate_template, resolve_install_info
+from ..common_utils import (
+    PDFPageSize,
+    populate_template,
+    resolve_install_info,
+    validate_template_tree,
+)
 from ..docker_support import DockerLauncher
 from ..exceptions import (
     ADRException,
@@ -1275,6 +1280,13 @@ class ADR:
         ------
         FileNotFoundError
             If the file does not exist.
+        JSONImportError
+            If the file does not define a single consistent template tree,
+            or a template entry is invalid.
+        TypeError
+            If the ``params`` of a template is not a dictionary.
+        ValueError
+            If the ``sort_selection`` of a template is invalid.
         """
         if not Path(file_path).exists():
             raise FileNotFoundError(f"The file '{file_path}' does not exist.")
@@ -1295,22 +1307,20 @@ class ADR:
 
         Raises
         ------
-        ADRException
-            If no root (parent-less) template can be found in the mapping.
+        JSONImportError
+            If the mapping does not define a single consistent template tree,
+            or a template entry is invalid.
+        TypeError
+            If the ``params`` of a template is not a dictionary.
+        ValueError
+            If the ``sort_selection`` of a template is invalid.
         """
-        root_id_str = None
-        for template_id_str, template_attr in templates.items():
-            if template_attr["parent"] is None:
-                root_id_str = template_id_str
-                break
-
-        if root_id_str is None:
-            raise ADRException("No report or root template found in the provided templates.")
-
-        root_attr = templates[root_id_str]
-        root_template = self._populate_template(root_id_str, root_attr, None)
-        root_template.save()
-        self._build_templates_from_parent(root_id_str, root_template, templates)
+        root_id_str = validate_template_tree(templates, self._logger)
+        with transaction.atomic():
+            root_attr = templates[root_id_str]
+            root_template = self._populate_template(root_id_str, root_attr, None)
+            root_template.save()
+            self._build_templates_from_parent(root_id_str, root_template, templates)
 
     def import_items_from_json(self, document: str | Path | dict) -> int:
         """Import report items from a JSON document into the database.
@@ -2057,7 +2067,8 @@ class ADR:
         Parameters
         ----------
         filename : str or Path, optional
-            Output PDF path. If omitted, uses ``"<guid>.pdf"``.
+            Output PDF path. Missing parent directories are created.
+            If omitted, uses ``"<guid>.pdf"``.
         context : dict, optional
             Additional rendering context.
         item_filter : str, optional
@@ -2097,9 +2108,15 @@ class ADR:
             If no keyword arguments are provided or browser PDF rendering fails.
         ImproperlyConfiguredError
             If ``static_directory`` is not configured.
+        OSError
+            If the output directory or file cannot be created or opened.
 
         Notes
         -----
+        An existing output file is replaced only after the new PDF is fully
+        written, so a failed export leaves it unchanged. If ``filename`` is an
+        existing directory, ``IsADirectoryError`` is raised before rendering.
+
         Browser-PDF readiness waits cover ADR-owned signals such as web-component
         initialization, fonts, MathJax, Plotly, images, and videos. HTML items and
         layout ``HTML`` fragments are rendered as raw macro-expanded HTML by the
@@ -2131,9 +2148,18 @@ class ADR:
                 "At least one keyword argument must be provided to fetch the report."
             )
 
+        # Look the template up once: its GUID names the default file, and the same
+        # object is rendered below without a second lookup.
         template = Template.get(**kwargs)
-        # Render from the object already resolved above; its GUID remains
-        # available for the default filename without a second template lookup.
+        if filename is not None:
+            output_path = Path(filename)
+        else:
+            output_path = Path(f"{template.guid}.pdf")
+
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        if output_path.is_dir():
+            raise IsADirectoryError(f"The output path '{output_path}' is an existing directory.")
+
         pdf_stream = self._render_template_as_browser_pdf(
             template,
             context=context,
@@ -2147,13 +2173,21 @@ class ADR:
             render_timeout=render_timeout,
         )
 
-        if filename is not None:
-            output_path = Path(filename)
-        else:
-            output_path = Path(f"{template.guid}.pdf")
-
-        with open(output_path, "wb") as f:
-            f.write(pdf_stream)
+        # Write to a temporary file in the destination folder, then move it over the
+        # destination. An existing PDF is replaced only by a complete new one, and a
+        # failed write leaves no partial file. The same folder keeps both files on one
+        # filesystem, which os.replace needs.
+        temp_file = tempfile.NamedTemporaryFile(
+            dir=output_path.parent, prefix=f"{output_path.name}.", suffix=".tmp", delete=False
+        )
+        try:
+            with temp_file:
+                temp_file.write(pdf_stream)
+            os.replace(temp_file.name, output_path)
+        except BaseException:
+            # BaseException also covers KeyboardInterrupt and SystemExit.
+            Path(temp_file.name).unlink(missing_ok=True)
+            raise
         self._logger.info(f"Successfully exported browser PDF to: {output_path}")
 
     @staticmethod

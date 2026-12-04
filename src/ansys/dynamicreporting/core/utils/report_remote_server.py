@@ -1402,7 +1402,7 @@ class Server:
 
         self.load_templates(templates_json)
 
-    def load_templates(self, templates: dict, logger=None):
+    def load_templates(self, templates: dict, logger: logging.Logger | None = None) -> None:
         """
         Load templates from a Python dict.
 
@@ -1411,11 +1411,7 @@ class Server:
         templates : dict
             A dictionary containing the templates to load. Ideally, it is supposed to be converted from JSON.
         """
-        for template_id_str, template_attr in templates.items():
-            if template_attr["parent"] is None:
-                root_id_str = template_id_str
-                break
-
+        root_id_str = common_utils.validate_template_tree(templates, logger)
         root_attr = templates[root_id_str]
         root_template = self._populate_template(root_id_str, root_attr, None, logger)
         self.put_objects(root_template)
@@ -1425,8 +1421,12 @@ class Server:
         return populate_template(id_str, attr, parent_template, self.create_template, logger)
 
     def _build_templates_from_parent(
-        self, parent_id_str, parent_template, templates_json, logger=None
-    ):
+        self,
+        parent_id_str: str,
+        parent_template: report_objects.TemplateREST,
+        templates_json: dict,
+        logger: logging.Logger | None = None,
+    ) -> None:
         children_id_strs = templates_json[parent_id_str]["children"]
         if not children_id_strs:
             return
@@ -1441,7 +1441,7 @@ class Server:
 
         self.put_objects(child_templates)
 
-        for child_id_str in children_id_strs:
+        for child_id_str, child_template in zip(children_id_strs, child_templates):
             self._build_templates_from_parent(child_id_str, child_template, templates_json, logger)
 
     _IMPORT_PAYLOAD_SETTERS: dict[str, Callable[[report_objects.ItemREST, object], None]] = {

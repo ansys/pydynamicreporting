@@ -51,7 +51,6 @@ except ImportError:  # pragma: no cover
 import warnings
 import webbrowser
 
-from ansys.dynamicreporting.core.utils import exceptions as adr_utils_exceptions
 from ansys.dynamicreporting.core.utils import report_objects, report_remote_server, report_utils
 
 from .adr_item import Item
@@ -66,6 +65,7 @@ from .exceptions import (
     CannotCreateDatabaseError,
     ConnectionToServiceError,
     DatabaseDirNotProvidedError,
+    JSONImportError,
     MissingReportError,
     MissingSession,
     NotValidServer,
@@ -1074,49 +1074,51 @@ class Service:
             return
 
         # Address root name conflict
-        # 1. Find the root
-        for template_attr in templates_json.values():
-            if template_attr["parent"] is None:
-                loaded_root_name = template_attr["name"]
-                root_attr = template_attr
-                break
+        # 1. Find the root. Without one, skip the rename: the import below
+        #    validates the file and reports what is wrong with it.
+        root_attr = next(
+            (
+                template_attr
+                for template_attr in templates_json.values()
+                if isinstance(template_attr, dict)
+                and "parent" in template_attr
+                and template_attr["parent"] is None
+            ),
+            None,
+        )
+        if root_attr is not None:
+            loaded_root_name = root_attr["name"]
 
-        # 2. Compare with the existing root template(s)
-        templates = self.serverobj.get_objects(objtype=report_objects.TemplateREST)
-        existing_root_names = set()
-        for template in templates:
-            if template.master:
-                existing_root_names.add(template.name)
+            # 2. Compare with the existing root template(s)
+            templates = self.serverobj.get_objects(objtype=report_objects.TemplateREST)
+            existing_root_names = set()
+            for template in templates:
+                if template.master:
+                    existing_root_names.add(template.name)
 
-        if loaded_root_name in existing_root_names:
-            num_copies = 1
-            for name in existing_root_names:
-                if (
-                    name.startswith(loaded_root_name)
-                    and len(name) > len(loaded_root_name) + 2
-                    and name[len(loaded_root_name) + 1] == "("
-                ):
-                    num_copies += 1
-            renamed_root_name = f"{loaded_root_name} ({num_copies + 1})"
-            self.logger.warning(
-                "The root name in the JSON conflicts with one of the existing templates': "
-                f"'{loaded_root_name}'. In order to proceed, it is automatically renamed to: '{renamed_root_name}'"
-            )
-            root_attr["name"] = renamed_root_name
+            if loaded_root_name in existing_root_names:
+                num_copies = 1
+                for name in existing_root_names:
+                    if (
+                        name.startswith(loaded_root_name)
+                        and len(name) > len(loaded_root_name) + 2
+                        and name[len(loaded_root_name) + 1] == "("
+                    ):
+                        num_copies += 1
+                renamed_root_name = f"{loaded_root_name} ({num_copies + 1})"
+                self.logger.warning(
+                    "The root name in the JSON conflicts with one of the existing templates': "
+                    f"'{loaded_root_name}'. In order to proceed, it is automatically renamed to: '{renamed_root_name}'"
+                )
+                root_attr["name"] = renamed_root_name
 
         try:
             self.serverobj.load_templates(templates_json, self.logger)
-        except adr_utils_exceptions.TemplateEditorJSONLoadingError as e:
+        except JSONImportError as e:
             self.logger.error(
                 "The loaded JSON file does not conform to the schema!\nPlease check your JSON file.\n"
                 f"Error details: {e}"
             )
-
-            # Clean up already-put template objects
-            all_templates = self.serverobj.get_objects(objtype=report_objects.TemplateREST)
-            for template in all_templates:
-                if template.name == loaded_root_name:
-                    self.serverobj.del_objects(template)
 
     def __checkport__(self):
         """

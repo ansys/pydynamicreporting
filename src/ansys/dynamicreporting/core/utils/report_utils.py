@@ -127,9 +127,13 @@ def is_enve_image_or_pil(img):
     return is_enve or is_PIL
 
 
-def is_enhanced(image):
+def is_enhanced(image: Image.Image) -> str | None:
     """
     Check if the input PIL image is an enhanced picture.
+
+    The check reads the pages of a three-page TIFF. The image is back on its first
+    page when this function returns or raises, so reading ``image.size`` or saving
+    the image afterwards uses page 1.
 
     Parameters
     ----------
@@ -138,33 +142,36 @@ def is_enhanced(image):
 
     Returns
     -------
-    str:
+    str | None:
         The json metadata, if enhanced. None otherwise
     """
     if not image.format == "TIFF":
         return None
-    frames = image.n_frames
-    if frames != 3:
-        return None
-    image.seek(0)
-    first_channel = image.getbands() == ("R", "G", "B")
-    image.seek(1)
-    second_channel = image.getbands() == ("R", "G", "B", "A")
-    image.seek(2)
-    third_channel = image.getbands() == ("F",)
-    if not all([first_channel, second_channel, third_channel]):
-        return None
-    image.seek(0)
-    meta_dict = {TAGS[key]: image.tag[key] for key in image.tag_v2}
-    if not meta_dict.get("ImageDescription"):
-        return None
-    json_description = meta_dict["ImageDescription"][0]
-    description = json.loads(json_description)
-    if not description.get("parts"):
-        return None
-    if not description.get("variables"):
-        return None
-    return json_description
+    try:
+        frames = image.n_frames
+        if frames != 3:
+            return None
+        image.seek(0)
+        first_channel = image.getbands() == ("R", "G", "B")
+        image.seek(1)
+        second_channel = image.getbands() == ("R", "G", "B", "A")
+        image.seek(2)
+        third_channel = image.getbands() == ("F",)
+        if not all([first_channel, second_channel, third_channel]):
+            return None
+        image.seek(0)
+        meta_dict = {TAGS[key]: image.tag[key] for key in image.tag_v2}
+        if not meta_dict.get("ImageDescription"):
+            return None
+        json_description = meta_dict["ImageDescription"][0]
+        description = json.loads(json_description)
+        if not description.get("parts"):
+            return None
+        if not description.get("variables"):
+            return None
+        return json_description
+    finally:
+        image.seek(0)
 
 
 def create_new_pil_image(pil_image):
