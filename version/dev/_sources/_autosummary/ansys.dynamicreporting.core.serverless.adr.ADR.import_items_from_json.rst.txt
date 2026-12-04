@@ -1,0 +1,6 @@
+import\_items\_from\_json
+=========================
+
+.. currentmodule:: ansys.dynamicreporting.core.serverless.adr
+
+.. automethod:: ADR.import_items_from_json
