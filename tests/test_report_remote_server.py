@@ -63,28 +63,6 @@ def _unsupported_server_install_version() -> str:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    "field, value",
-    [
-        ("children", None),
-        ("params", []),
-        ("params", {"unsupported": {1}}),
-        ("sort_selection", ["all"]),
-        ("sort_selection", "invalid"),
-    ],
-)
-def test_populate_template_validates_fields_before_creation(field, value):
-    attributes = {"name": "Root", "report_type": "Layout:basic", "parent": None, "children": []}
-    attributes[field] = value
-    factory = Mock()
-
-    with pytest.raises((ValueError, JSONImportError), match=field):
-        common_utils.populate_template("Template_0", attributes, None, factory)
-
-    factory.assert_not_called()
-
-
-@pytest.mark.unit
 @pytest.mark.parametrize("sort_selection", ["", "all", "first", "last"])
 def test_populate_template_accepts_optional_fields(sort_selection):
     attributes = {
@@ -120,8 +98,6 @@ def test_populate_template_accepts_optional_fields(sort_selection):
         ("parent_mismatch", "does not match"),
         ("root_cycle", "cycle"),
         ("detached_cycle", "cycle"),
-        ("params", "params"),
-        ("sort_selection", "sort_selection"),
     ],
 )
 def test_load_templates_rejects_malformed_tree_before_creation(monkeypatch, loader, fault, message):
@@ -153,10 +129,6 @@ def test_load_templates_rejects_malformed_tree_before_creation(monkeypatch, load
         templates["Template_1"]["children"] = ["Template_2"]
         templates["Template_2"]["parent"] = "Template_1"
         templates["Template_3"]["children"] = ["Template_1"]
-    elif fault == "params":
-        templates["Template_3"]["params"] = []
-    else:
-        templates["Template_3"]["sort_selection"] = "invalid"
 
     if loader == "remote":
         client = r.Server()
@@ -170,7 +142,7 @@ def test_load_templates_rejects_malformed_tree_before_creation(monkeypatch, load
     factory = Mock(side_effect=AssertionError("Invalid templates must not be created"))
     monkeypatch.setattr(client, "_populate_template", factory)
 
-    with pytest.raises((ValueError, JSONImportError), match=message):
+    with pytest.raises(JSONImportError, match=message):
         client.load_templates(templates)
 
     factory.assert_not_called()

@@ -1717,12 +1717,25 @@ def test_load_templates_from_file_no_such_file(adr_serverless):
 
 
 @pytest.mark.ado_test
-@pytest.mark.parametrize("templates", [{}, {"Template_0": {"parent": "Template_1"}}])
+@pytest.mark.parametrize(
+    "templates",
+    [
+        {},
+        {
+            "Template_0": {
+                "name": "A",
+                "report_type": "Layout:basic",
+                "parent": "Template_1",
+                "children": [],
+            }
+        },
+    ],
+)
 def test_load_templates_from_file_requires_root(adr_serverless, tmp_path, templates):
     template_file = tmp_path / "rootless.json"
     template_file.write_text(json.dumps(templates), encoding="utf-8")
 
-    with pytest.raises(ValueError, match="No report or root template"):
+    with pytest.raises(JSONImportError, match="No report or root template"):
         adr_serverless.load_templates_from_file(template_file)
 
 
