@@ -99,8 +99,8 @@ Common methods include:
 - ``set_property(props_dict)``: Replace the “properties” dictionary.
 - ``add_property(props_dict)``: Add/update keys within the “properties” dictionary.
 - ``render(context=None, item_filter="", request=None)``: Render the template to HTML string.
-- ``to_dict()``: Returns a JSON-serializable dictionary of the full template tree.
-- ``to_json(filename)``: Store the template as a JSON file. Only allow this action if this template is a root template.
+- ``export_templates_to_dict()``: Return the full template tree as a JSON import document (a dictionary). Only root templates can be exported.
+- ``export_templates_to_json(filename)``: Write the full template tree to a JSON import document file. Only root templates can be exported.
 - ``reorder_child(target_child_template, new_position_index)``: Reorder the target template in the `children` list to the specified position.
 
 Template Parameters
@@ -288,14 +288,28 @@ Example: Creating a Nested Template Structure
     results_panel.set_filter("A|i_tags|cont|section=results;")
     results_panel.save()
 
-Loading Templates from a JSON file
-----------------------------------
+Importing and Exporting Templates as JSON
+-----------------------------------------
 
-You can load a report with multiple templates from an existing JSON file.
+You can import a report with multiple templates from a JSON import document,
+and export a report to one. The import returns the number of templates it
+created. For the document format, see :ref:`ref_json_import_guide`.
 
 .. code-block:: python
 
-    adr.load_templates_from_file("my_report.json")
+    count = adr.import_templates_from_json("my_report.json")
+
+    # Export from the root template...
+    report = adr.get_report(name="Wing Simulation Report")
+    report.export_templates_to_json("wing_report.json")
+
+    # ...or let ADR find the report with the same keyword arguments as get_report().
+    adr.export_templates_to_json("wing_report.json", name="Wing Simulation Report")
+
+The ``load_templates_from_file()``, ``load_templates()``, ``to_dict()``, and
+``to_json()`` methods, and the JSON format they use, are deprecated since 1.1.0
+and will be removed in 2.0. The guide describes how to convert a file in that
+format.
 
 Rendering Templates
 -------------------

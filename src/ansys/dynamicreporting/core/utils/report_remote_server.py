@@ -1361,9 +1361,46 @@ class Server:
         else:
             raise Exception(f"The server returned an error code {resp.status_code}")
 
+    def export_templates_to_dict(self, report_guid: str) -> dict:
+        """Export a report's template tree as a JSON import document.
+
+        Parameters
+        ----------
+        report_guid : str
+            GUID of the root template of the report.
+
+        Returns
+        -------
+        dict
+            The document, which :meth:`import_templates_from_json` reads.
+        """
+        # Imported here so that importing the package doesn't load the import code.
+        from .json_import import build_template_document
+
+        return build_template_document(self._get_templates_as_dict(report_guid))
+
+    def export_templates_to_json(self, report_guid: str, filename: str | os.PathLike) -> None:
+        """Export a report's template tree to a JSON import document file.
+
+        Parameters
+        ----------
+        report_guid : str
+            GUID of the root template of the report.
+        filename : str or os.PathLike
+            Path of the JSON file. An existing file is replaced.
+        """
+        # Imported here so that importing the package doesn't load the import code.
+        from .json_import import save_document
+
+        save_document(self.export_templates_to_dict(report_guid), filename)
+
     def get_templates_as_dict(self, root_guid):
         """
         Convert report templates rooted at the specified root_guid into a JSON-compatible dictionary.
+
+        .. deprecated:: 1.1.0
+            Use :meth:`export_templates_to_dict`. This method and the template
+            format it returns will be removed in 2.0.
 
         Parameters
         ----------
@@ -1375,6 +1412,16 @@ class Server:
         dict
             A Python dictionary representation of the template hierarchy.
         """
+        common_utils.warn_deprecated(
+            "'Server.get_templates_as_dict'",
+            "'Server.export_templates_to_dict'",
+            since="1.1.0",
+            removed_in="2.0",
+        )
+        return self._get_templates_as_dict(root_guid)
+
+    def _get_templates_as_dict(self, root_guid):
+        """Build the template tree rooted at ``root_guid``, keyed by ``Template_N``."""
         templates_data = {}
         templates = self.get_objects(objtype=report_objects.TemplateREST)
         template_guid_id_map = {root_guid: 0}
@@ -1384,17 +1431,85 @@ class Server:
     def store_json(self, root_guid, filename):
         """
         Given a root guid, generate a JSON file rooted this guid, and store the file on disk
+
+        .. deprecated:: 1.1.0
+            Use :meth:`export_templates_to_json`. This method and the template
+            format it writes will be removed in 2.0.
         """
-        templates_data = self.get_templates_as_dict(root_guid)
+        common_utils.warn_deprecated(
+            "'Server.store_json'",
+            "'Server.export_templates_to_json'",
+            since="1.1.0",
+            removed_in="2.0",
+        )
+        self._store_json(root_guid, filename)
+
+    def _store_json(self, root_guid, filename):
+        """Write the template tree rooted at ``root_guid`` to a read-only JSON file."""
+        templates_data = self._get_templates_as_dict(root_guid)
         with open(filename, "w", encoding="utf-8") as json_file:
             json.dump(templates_data, json_file, indent=4)
 
         # Make the file read-only
         os.chmod(filename, 0o444)
 
+    def import_templates_from_json(
+        self, document: str | Path | dict, *, logger: logging.Logger | None = None
+    ) -> int:
+        """Import a report's template tree from a JSON document into this server.
+
+        Reads the same document as
+        :meth:`ansys.dynamicreporting.core.Service.import_templates_from_json`,
+        which documents the format. Unlike it, this method keeps the report name
+        when the server already has a report with that name, and it doesn't
+        remove the templates created before an invalid one.
+
+        Parameters
+        ----------
+        document : str, pathlib.Path, or dict
+            Path to the JSON document, or the already-decoded document.
+        logger : logging.Logger, optional
+            Logger for warnings. The package logger is used when it is ``None``.
+
+        Returns
+        -------
+        int
+            Number of templates created.
+
+        Raises
+        ------
+        InvalidPath
+            If the JSON file is missing or can't be read.
+        JSONImportError
+            If the document or any of its templates is invalid, or the templates
+            can't be saved.
+        """
+        # Imported here so that importing the package doesn't load the import code.
+        from .json_import import load_template_document
+
+        # Fall back to the package logger, so warnings are never silently dropped.
+        logger = logger or logging.getLogger("ansys.dynamicreporting.core")
+        templates = load_template_document(document, logger)
+        if not templates:
+            return 0
+        try:
+            self._load_templates(templates, logger)
+        except JSONImportError:
+            raise
+        except Exception as exc:
+            # The template loader reports invalid templates with several exception
+            # types; the import reports them all as a JSONImportError, like the item import.
+            raise JSONImportError(extra_detail=str(exc)) from exc
+        return len(templates)
+
     def load_templates_from_file(self, file_path: str | Path) -> None:
         """
         Load templates from a JSON file.
+
+        .. deprecated:: 1.1.0
+            Use :meth:`import_templates_from_json`, which reads the versioned JSON
+            import document. This method and the template format it reads will
+            be removed in 2.0.
 
         Parameters
         ----------
@@ -1406,15 +1521,45 @@ class Server:
         FileNotFoundError
             If the given file_path does not exist.
         """
+        common_utils.warn_deprecated(
+            "'Server.load_templates_from_file'",
+            "'Server.import_templates_from_json'",
+            since="1.1.0",
+            removed_in="2.0",
+        )
         if not Path(file_path).exists():
             raise FileNotFoundError(f"The file '{file_path}' does not exist.")
 
         with open(file_path, encoding="utf-8") as f:
             templates_json = json.load(f)
 
-        self.load_templates(templates_json)
+        self._load_templates(templates_json)
 
     def load_templates(self, templates: dict, logger=None):
+        """
+        Load templates from a Python dict.
+
+        .. deprecated:: 1.1.0
+            Use :meth:`import_templates_from_json`, which reads the versioned JSON
+            import document. This method and the template format it reads will
+            be removed in 2.0.
+
+        Parameters
+        ----------
+        templates : dict
+            A dictionary containing the templates to load. Ideally, it is supposed to be converted from JSON.
+        logger : logging.Logger, optional
+            Logger for warnings about the templates.
+        """
+        common_utils.warn_deprecated(
+            "'Server.load_templates'",
+            "'Server.import_templates_from_json'",
+            since="1.1.0",
+            removed_in="2.0",
+        )
+        self._load_templates(templates, logger)
+
+    def _load_templates(self, templates: dict, logger=None):
         """
         Load templates from a Python dict.
 
@@ -1453,7 +1598,7 @@ class Server:
 
         self.put_objects(child_templates)
 
-        for child_id_str in children_id_strs:
+        for child_id_str, child_template in zip(children_id_strs, child_templates):
             self._build_templates_from_parent(child_id_str, child_template, templates_json, logger)
 
     _IMPORT_PAYLOAD_SETTERS: dict[str, Callable[[report_objects.ItemREST, object], None]] = {
@@ -1492,11 +1637,11 @@ class Server:
             Number of items created.
         """
         # Imported here so that importing the package doesn't load the import code.
-        from .json_item_import import build_items, load_document
+        from .json_import import build_items, load_item_document
 
         # Fall back to the package logger, so warnings are never silently dropped.
         logger = logger or logging.getLogger("ansys.dynamicreporting.core")
-        application, raw_items, base_dir = load_document(document, logger)
+        application, raw_items, base_dir = load_item_document(document, logger)
         if not raw_items:
             return 0
         in_progress = []
