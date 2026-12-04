@@ -70,7 +70,7 @@ from .item import Dataset, FilePayloadMixin, Item, Session, Table
 from .template import PPTXLayout, Template
 from ..adr_utils import get_logger
 from ..compatibility import get_compatibility_warning_for_install_version
-from ..common_utils import PDFPageSize, populate_template, resolve_install_info
+from ..common_utils import PDFPageSize, populate_template, resolve_install_info, warn_deprecated
 from ..docker_support import DockerLauncher
 from ..exceptions import (
     ADRException,
@@ -1262,8 +1262,114 @@ class ADR:
             child_template.save()
             self._build_templates_from_parent(child_id_str, child_template, templates_json)
 
+    def import_templates_from_json(self, document: str | Path | dict) -> int:
+        """Import a report's template tree from a JSON document into the database.
+
+        .. note::
+
+           **Beta.** The document format and this API may change in a future
+           release.
+
+        The document is the one :meth:`import_items_from_json` reads: its
+        ``templates`` section lists the templates, and each names itself with
+        ``id`` and points to its ``parent`` and ``children`` by ``id``. The
+        document must describe a single report tree. Items in the same document
+        are ignored; import them with :meth:`import_items_from_json`.
+
+        Parameters
+        ----------
+        document : str, pathlib.Path, or dict
+            Path to the JSON document, or the already-decoded document, for
+            example from :meth:`export_templates_to_dict`.
+
+        Returns
+        -------
+        int
+            Number of templates created.
+
+        Raises
+        ------
+        InvalidPath
+            If the JSON file is missing or can't be read.
+        JSONImportError
+            If the document or any of its templates is invalid, or the templates
+            can't be saved.
+        RuntimeError
+            If ADR has not been set up.
+        """
+        # Imported here so that importing the package doesn't load the import code.
+        from ..utils.json_import import load_template_document
+
+        self.ensure_setup()
+        templates = load_template_document(document, self._logger)
+        if not templates:
+            return 0
+        try:
+            self._load_templates(templates)
+        except JSONImportError:
+            raise
+        except Exception as exc:
+            # The template loader reports invalid templates with several exception
+            # types; the import reports them all as a JSONImportError, like the item import.
+            raise JSONImportError(extra_detail=str(exc)) from exc
+        return len(templates)
+
+    def export_templates_to_dict(self, **kwargs) -> dict:
+        """Export a report's template tree as a JSON import document.
+
+        .. note::
+
+           **Beta.** The document format and this API may change in a future
+           release.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Template fields that identify the report, as in :meth:`get_report`
+            (for example, ``name="Report Name"``).
+
+        Returns
+        -------
+        dict
+            The document, which :meth:`import_templates_from_json` reads.
+
+        Raises
+        ------
+        ADRException
+            If no keyword arguments are given or no report matches them.
+        """
+        return self.get_report(**kwargs).export_templates_to_dict()
+
+    def export_templates_to_json(self, filename: str | Path, **kwargs) -> None:
+        """Export a report's template tree to a JSON import document file.
+
+        .. note::
+
+           **Beta.** The document format and this API may change in a future
+           release.
+
+        Parameters
+        ----------
+        filename : str or pathlib.Path
+            Path of the JSON file. An existing file is replaced.
+        **kwargs : Any
+            Template fields that identify the report, as in :meth:`get_report`
+            (for example, ``name="Report Name"``).
+
+        Raises
+        ------
+        ADRException
+            If no keyword arguments are given or no report matches them.
+        """
+        self.get_report(**kwargs).export_templates_to_json(filename)
+
     def load_templates_from_file(self, file_path: str | Path) -> None:
         """Load a template tree from a JSON file.
+
+        .. deprecated:: 1.1.0
+            Use :meth:`import_templates_from_json`, which reads the versioned JSON
+            import document. This method and the template format it reads will
+            be removed in 2.0.
 
         Parameters
         ----------
@@ -1276,15 +1382,48 @@ class ADR:
         FileNotFoundError
             If the file does not exist.
         """
+        warn_deprecated(
+            "'ADR.load_templates_from_file'",
+            "'ADR.import_templates_from_json'",
+            since="1.1.0",
+            removed_in="2.0",
+        )
         if not Path(file_path).exists():
             raise FileNotFoundError(f"The file '{file_path}' does not exist.")
 
         with open(file_path, encoding="utf-8") as f:
             templates_json = json.load(f)
 
-        self.load_templates(templates_json)
+        self._load_templates(templates_json)
 
     def load_templates(self, templates: dict) -> None:
+        """Load a template tree from a Python dictionary.
+
+        .. deprecated:: 1.1.0
+            Use :meth:`import_templates_from_json`, which reads the versioned JSON
+            import document. This method and the template format it reads will
+            be removed in 2.0.
+
+        Parameters
+        ----------
+        templates : dict
+            A mapping produced by :meth:`Template.to_dict`, typically by
+            reading JSON and decoding it.
+
+        Raises
+        ------
+        ADRException
+            If no root (parent-less) template can be found in the mapping.
+        """
+        warn_deprecated(
+            "'ADR.load_templates'",
+            "'ADR.import_templates_from_json'",
+            since="1.1.0",
+            removed_in="2.0",
+        )
+        self._load_templates(templates)
+
+    def _load_templates(self, templates: dict) -> None:
         """Load a template tree from a Python dictionary.
 
         Parameters
@@ -1345,10 +1484,10 @@ class ADR:
             If ADR has not been set up.
         """
         # Imported here so that importing the package doesn't load the import code.
-        from ..utils.json_item_import import build_items, load_document
+        from ..utils.json_import import build_items, load_item_document
 
         self.ensure_setup()
-        application, raw_items, base_dir = load_document(document, self._logger)
+        application, raw_items, base_dir = load_item_document(document, self._logger)
         if not raw_items:
             return 0
         try:

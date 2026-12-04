@@ -45,7 +45,7 @@ import uuid
 from django.template.loader import render_to_string
 from django.utils import timezone
 
-from ..common_utils import check_dictionary_for_html
+from ..common_utils import check_dictionary_for_html, warn_deprecated
 from ..constants import JSON_ATTR_KEYS
 from ..exceptions import ADRException, TemplateDoesNotExist, TemplateReorderOutOfBounds
 from ._visualization import _build_iframe, _display_iframe
@@ -511,8 +511,68 @@ class Template(BaseModel):
         params["filter_type"] = value
         self.set_params(params)
 
+    def export_templates_to_dict(self) -> dict:
+        """Export this report's template tree as a JSON import document.
+
+        .. note::
+
+           **Beta.** The document format and this API may change in a future
+           release.
+
+        Returns
+        -------
+        dict
+            The document, which :meth:`ADR.import_templates_from_json` reads.
+
+        Raises
+        ------
+        ADRException
+            If this template is not a root template (a report).
+        """
+        if self.parent is not None:
+            raise ADRException("Only root templates can be exported.")
+        # Imported here so that importing the package doesn't load the import code.
+        from ..utils.json_import import build_template_document
+
+        templates_data, _, _ = self._to_dict()
+        return build_template_document(templates_data)
+
+    def export_templates_to_json(self, filename: str | os.PathLike) -> None:
+        """Export this report's template tree to a JSON import document file.
+
+        .. note::
+
+           **Beta.** The document format and this API may change in a future
+           release.
+
+        Parameters
+        ----------
+        filename : str or os.PathLike
+            Path of the JSON file. An existing file is replaced.
+
+        Raises
+        ------
+        ADRException
+            If this template is not a root template (a report).
+        """
+        # Imported here so that importing the package doesn't load the import code.
+        from ..utils.json_import import save_document
+
+        save_document(self.export_templates_to_dict(), filename)
+
     def to_dict(self) -> dict:
-        """Return a JSON-serializable dictionary for the full template tree."""
+        """Return a JSON-serializable dictionary for the full template tree.
+
+        .. deprecated:: 1.1.0
+            Use :meth:`export_templates_to_dict`. This method and the template
+            format it returns will be removed in 2.0.
+        """
+        warn_deprecated(
+            "'Template.to_dict'",
+            "'Template.export_templates_to_dict'",
+            since="1.1.0",
+            removed_in="2.0",
+        )
         templates_data, _, _ = self._to_dict()
         return templates_data
 
@@ -521,14 +581,24 @@ class Template(BaseModel):
 
         Only root templates (no parent) can be exported. The resulting
         file is made read-only after writing.
+
+        .. deprecated:: 1.1.0
+            Use :meth:`export_templates_to_json`. This method and the template
+            format it writes will be removed in 2.0.
         """
+        warn_deprecated(
+            "'Template.to_json'",
+            "'Template.export_templates_to_json'",
+            since="1.1.0",
+            removed_in="2.0",
+        )
         if self.parent is not None:
             raise ADRException("Only root templates can be dumped to JSON files.")
 
         if not filename.endswith(".json"):
             filename += ".json"
 
-        templates_data = self.to_dict()
+        templates_data, _, _ = self._to_dict()
         with open(filename, "w", encoding="utf-8") as json_file:
             json.dump(templates_data, json_file, indent=4)
 
@@ -1136,7 +1206,6 @@ class PPTXLayout(Layout):
         ctx = {**context, "request": request}
         try:
             from data.models import Item
-            from reports.engine import TemplateEngine
 
             template_obj = self._orm_instance
             engine = template_obj.get_engine()

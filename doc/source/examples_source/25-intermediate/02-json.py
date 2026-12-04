@@ -9,6 +9,11 @@ deserializing report templates. It allows you to export templates as local
 JSON files and rebuild them through JSON imports. This section describes
 the process of converting a report template and loading it back in.
 
+.. warning::
+
+   **Beta.** The JSON document format and the Python API may change in a future
+   release. For the format, see :ref:`ref_json_import_guide`.
+
 .. note::
 
    This example assumes that you have a local Ansys installation.
@@ -38,6 +43,12 @@ adr_service.get_list_reports()
 #
 # Download a JSON sample file for the report templates. Load it into the ADR service.
 # Check that the ADR service now contains a report. Visualize it.
+#
+# The sample file uses the older template format, which ``import_templates_from_json``
+# doesn't read, so load it with the ``load_templates`` method. That method and the older
+# format are deprecated since 1.1.0 and will be removed in 2.0, so this call issues a
+# ``DeprecationWarning``. Loading a file in the older format and exporting it again, as
+# this example does next, is also how you convert your own files to the new format.
 
 template_path = examples.download_file("report_template.json", "multi_physics")
 adr_service.load_templates(template_path)
@@ -53,9 +64,10 @@ new_report.visualize()
 # Modify and export the report template
 # -------------------------------------
 #
-# Add a new chapter to the report template using the low level API. Export the new JSON
-# file corresponding to the changed report, and visualize it. Note the extra chapter in
-# the Table Of Contents, corresponding to the change you just made.
+# Add a new chapter to the report template using the low level API, and visualize the
+# changed report. Note the extra chapter in the Table Of Contents, corresponding to the
+# change you just made. Then export the changed report to a JSON import document with
+# the ``export_templates_to_json`` method.
 
 server = adr_service.serverobj
 new_chapter = server.create_template(
@@ -67,19 +79,30 @@ server.put_objects(new_chapter)
 server.put_objects(new_report.report)
 new_report.visualize()
 
-new_report.export_json("modified_report.json")
+new_report.export_templates_to_json("modified_report.json")
 
 ##########################################################################################
 #
 # .. image:: /_static/export_json_vis.png
 #    :scale: 50%
 #
+# Import the exported report template
+# -----------------------------------
+#
+# Import the exported file with the ``import_templates_from_json`` method, which returns
+# the number of templates that it created. Check that the ADR service now contains two
+# reports.
+#
 # .. note::
 #
-#    If the name of the loaded report conflicts with an existing name in the service
-#    (for example, when reloading the same report as in the previous step), Ansys Dynamic
-#    Reporting automatically renames the loaded report. In this case, the report will be
-#    renamed to "my_report_name (1)".
+#    If the name of the imported report conflicts with an existing name in the service,
+#    as it does here, Ansys Dynamic Reporting automatically renames the imported report
+#    and logs a warning. In this case, the report is renamed to
+#    "Solution Analysis from Multiphysics simulation (2)".
+
+count = adr_service.import_templates_from_json("modified_report.json")
+print(f"Imported {count} templates")
+adr_service.get_list_reports()
 
 ###############################################################################
 # Close the service

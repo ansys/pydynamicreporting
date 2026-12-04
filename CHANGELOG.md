@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Beta: import report items and report templates from one versioned JSON document
+  (`schema_version` `"1.0.0"`), and export report templates to it. The document holds an
+  `items` list and a `templates` list, and each import reads only its own section, so one
+  document can hold a report and its items. `Service`, serverless `ADR`, and the low-level
+  `Server` provide `import_items_from_json()` and `import_templates_from_json()`, which take a
+  file path or a dictionary and return the number of objects created. Invalid documents raise
+  `JSONImportError`.
+- Beta: `export_templates_to_dict()` and `export_templates_to_json()` on service-mode `Report`
+  and serverless root `Template` objects, and on `Service` (by report name), serverless `ADR`
+  (by template fields such as `name`), and the low-level `Server` (by report GUID). The result
+  is the JSON document that `import_templates_from_json()` reads.
+
 ### Changed
 
 - Document ADR's return to multiple releases per year while retaining the
@@ -18,8 +32,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The default ADR install version is now 27.2 (`272`). When no installation or
   version is given, install discovery probes 27.2, then 27.1, then 26.1.
 
+### Deprecated
+
+- The template JSON methods `Service.load_templates()`, `Report.export_json()`, serverless
+  `ADR.load_templates()`, `ADR.load_templates_from_file()`, `Template.to_dict()`, and
+  `Template.to_json()`, and the low-level `Server.load_templates()`,
+  `Server.load_templates_from_file()`, `Server.get_templates_as_dict()`, and
+  `Server.store_json()` are deprecated since 1.1.0 and will be removed in 2.0, along with the
+  template JSON format they read and write. They still work and issue a `DeprecationWarning`
+  that names the replacement: `import_templates_from_json()`, `export_templates_to_dict()`, or
+  `export_templates_to_json()`. To convert a file, load it with the deprecated method and
+  export the report with `export_templates_to_json()`. Unlike the deprecated export methods,
+  the new ones don't make the file read-only, and unlike `Template.to_json()`, they don't add
+  `.json` to the file name.
+- The `file_name` parameter of `Report.export_pdf()`, `Report.export_browser_pdf()`,
+  `Server.export_report_as_pdf()`, `Server.export_report_as_browser_pdf()`,
+  `Server.export_report_as_pptx()`, and `examples.download_file()`, and the `output_file_name`
+  parameter of `generate_enhanced_image_as_tiff()`, are renamed to `filename`. The old names
+  are deprecated since 1.1.0 and will be removed in 2.0. Passing one by keyword still works
+  and issues a `DeprecationWarning`; passing it together with `filename` raises `TypeError`.
+
 ### Fixed
 
+- When `Service.load_templates()` fails on an invalid template, it now deletes the partial
+  report that it created, whatever the error. Before, it did so for some errors only, and if it
+  had renamed the imported report because the service already had a report with that name, it
+  deleted that existing report instead.
+- When `Service.load_templates()` renames the imported report, it now picks the first free
+  name, such as `Report (2)`. Before, it could pick a name that another report already had.
+- `Service.load_templates()` and the low-level `Server.load_templates()` now create each
+  template under its own parent. Before, the children of every section except the last were
+  created under the last section of the same level.
 - Browser-PDF export wraps tree labels and values, including long identifiers,
   within the available column width instead of clipping them on narrow pages.
 - Browser-PDF export no longer squeezes a visual into the space left by a long

@@ -20,7 +20,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Shared reading and checking of JSON item import documents.
+"""Checking and building the items of a JSON import document.
 
 ``Server.import_items_from_json`` (service mode) and
 ``ADR.import_items_from_json`` (serverless mode) both use these functions.
@@ -29,25 +29,15 @@ a ``build`` function that turns one checked item into an unsaved model object.
 """
 
 from collections.abc import Callable, Collection, Mapping
-import json
 import logging
 import os
 from pathlib import Path
-import re
 
-from ...exceptions import InvalidPath, JSONImportError
-
-SCHEMA_VERSION = "1.0.0"
-"""Newest format version this release reads. It is separate from the package version."""
-
-_SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
-"""``MAJOR.MINOR.PATCH`` without leading zeros, pre-release or build parts."""
+from ...exceptions import JSONImportError
+from .document import get_section, problems_error, read_document
 
 DEFAULT_SOURCE = "json_import"
 """``source`` of imported items that don't set one."""
-
-DOCUMENT_KEYS = ("schema_version", "application", "items")
-"""Keys allowed at the top of a document."""
 
 ITEM_FIELDS = ("name", "source", "sequence", "tags", "content")
 """Item keys passed to the model as fields."""
@@ -59,10 +49,10 @@ JSON_TYPES = {"name": str, "source": str, "sequence": int, "tags": str}
 """JSON types checked here. The models check everything else."""
 
 
-def load_document(
+def load_item_document(
     document: str | os.PathLike | dict, logger: logging.Logger
 ) -> tuple[str | None, list, Path | None]:
-    """Read an import document and check its top level.
+    """Read an import document and return the parts the item import needs.
 
     Parameters
     ----------
@@ -85,61 +75,13 @@ def load_document(
     JSONImportError
         If the file isn't valid JSON, or the top level of the document is invalid.
     """
-    base_dir = None
-    if isinstance(document, (str, os.PathLike)):
-        try:
-            # utf-8-sig also reads plain UTF-8; some Windows editors add a byte-order mark.
-            with open(document, encoding="utf-8-sig") as handle:
-                raw = json.load(handle)
-        except OSError as exc:
-            raise InvalidPath(extra_detail=f"{document}: {exc}") from exc
-        except ValueError as exc:
-            # Invalid UTF-8 or invalid JSON.
-            raise JSONImportError(extra_detail=f"{document} is not valid JSON: {exc}") from exc
-        base_dir = Path(document).parent
-    else:
-        raw = document
-
-    if not isinstance(raw, dict):
-        raise JSONImportError(
-            extra_detail=f"the document must be a JSON object, got {type(raw).__name__}"
-        )
-    version = raw.get("schema_version")
-    match = _SEMVER.fullmatch(version) if isinstance(version, str) else None
-    if match is None:
-        raise JSONImportError(
-            extra_detail=(
-                "'schema_version' is required and must be 'MAJOR.MINOR.PATCH', "
-                f"for example '{SCHEMA_VERSION}', got {version!r}"
-            )
-        )
-    major, minor, _ = (int(part) for part in match.groups())
-    supported_major, supported_minor, _ = (int(part) for part in SCHEMA_VERSION.split("."))
-    # Same major, and no newer minor: a newer minor can add keys this release doesn't know.
-    if major != supported_major or minor > supported_minor:
-        raise JSONImportError(
-            extra_detail=(
-                f"'schema_version' {version!r} isn't supported. This release reads "
-                f"{supported_major}.{supported_minor}.x and older {supported_major}.x "
-                "versions; upgrade PyDynamicReporting to read newer ones."
-            )
-        )
+    raw, base_dir = read_document(document, logger)
     application = raw.get("application")
     if application is not None and not isinstance(application, str):
         raise JSONImportError(
             extra_detail=f"'application' must be a string, got {type(application).__name__}"
         )
-    items = raw.get("items")
-    if items is None:
-        raise JSONImportError(extra_detail="'items' is required")
-    if not isinstance(items, list):
-        raise JSONImportError(extra_detail=f"'items' must be a list, got {type(items).__name__}")
-
-    for key in raw:
-        if key not in DOCUMENT_KEYS:
-            logger.warning("Unknown key %r is ignored.", key)
-    if not items:
-        logger.warning("The document has no items.")
+    items = get_section(raw, "items", logger)
     return application, items, base_dir
 
 
@@ -245,7 +187,5 @@ def build_items(
             logger.debug("%s could not be imported.", where, exc_info=True)
             problems.append(f"{where}: {exc}")
     if problems:
-        count = len(problems)
-        summary = f"{count} problem{'' if count == 1 else 's'} found:"
-        raise JSONImportError(extra_detail="\n".join([summary, *problems]))
+        raise problems_error(problems)
     return built

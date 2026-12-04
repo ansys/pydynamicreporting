@@ -20,14 +20,22 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Shared reading and checking of JSON item import documents.
+"""Shared reading, checking and writing of JSON import documents.
 
-Used by ``Server.import_items_from_json`` (service mode) and
-``ADR.import_items_from_json`` (serverless mode). The entry points import this
-package inside the method, so importing ``ansys.dynamicreporting.core`` doesn't
-load it.
+Used by the ``import_templates_from_json``, ``import_items_from_json`` and
+``export_templates_to_*`` methods in service, serverless and low-level mode.
+Those methods import this package inside the method, so importing
+``ansys.dynamicreporting.core`` doesn't load it.
 """
 
-from .parser import build_items, load_document
+from .document import save_document
+from .items import build_items, load_item_document
+from .templates import build_template_document, load_template_document
 
-__all__ = ["build_items", "load_document"]
+__all__ = [
+    "build_items",
+    "build_template_document",
+    "load_item_document",
+    "load_template_document",
+    "save_document",
+]

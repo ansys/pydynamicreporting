@@ -180,6 +180,6 @@ class InvalidFieldError(ADRException):
 
 
 class JSONImportError(ADRException):
-    """Exception raised if a JSON item import fails."""
+    """Exception raised if a JSON import fails."""
 
     detail = "The JSON import failed"
