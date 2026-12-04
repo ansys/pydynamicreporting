@@ -46,10 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the new ones don't make the file read-only, and unlike `Template.to_json()`, they don't add
   `.json` to the file name.
 - The `file_name` parameter of `Report.export_pdf()`, `Report.export_browser_pdf()`,
-  `Server.export_report_as_pdf()`, `Server.export_report_as_browser_pdf()`, and
-  `Server.export_report_as_pptx()` is renamed to `filename`. `file_name` is deprecated since
-  1.1.0 and will be removed in 2.0. Passing it by keyword still works and issues a
-  `DeprecationWarning`; passing both raises `TypeError`.
+  `Server.export_report_as_pdf()`, `Server.export_report_as_browser_pdf()`,
+  `Server.export_report_as_pptx()`, and `examples.download_file()`, and the `output_file_name`
+  parameter of `generate_enhanced_image_as_tiff()`, are renamed to `filename`. The old names
+  are deprecated since 1.1.0 and will be removed in 2.0. Passing one by keyword still works
+  and issues a `DeprecationWarning`; passing it together with `filename` raises `TypeError`.
 
 ### Fixed
 

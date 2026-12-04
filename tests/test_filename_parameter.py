@@ -20,12 +20,14 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""The ``file_name`` parameter of the report exports, renamed to ``filename``.
+"""Parameters renamed to ``filename``.
 
-The exports must accept the deprecated ``file_name`` keyword with one
-``DeprecationWarning`` that points at the caller, and ``filename`` by keyword or
-position without one. The ``common_utils`` helpers behind the rename are tested
-directly at the end. No server is needed.
+These are ``file_name`` on the report exports and ``examples.download_file``,
+and ``output_file_name`` on ``generate_enhanced_image_as_tiff``. Each function
+must accept its deprecated keyword with one ``DeprecationWarning`` that points
+at the caller, and ``filename`` by keyword or position without one. The
+``common_utils`` helpers behind the rename are tested directly at the end. No
+server or network is needed.
 """
 
 from contextlib import contextmanager
@@ -41,15 +43,21 @@ import pytest
 
 from ansys.dynamicreporting.core import Report
 from ansys.dynamicreporting.core.common_utils import renamed_parameter, warn_deprecated
-from ansys.dynamicreporting.core.utils import pdf_renderer, report_remote_server
+from ansys.dynamicreporting.core.examples import downloads
+from ansys.dynamicreporting.core.utils import enhanced_images, pdf_renderer, report_remote_server
 from ansys.dynamicreporting.core.utils.report_remote_server import Server
 
 LOGGER_NAME = "tests.filename_parameter"
 
-FILE_NAME_WARNING = (
-    "The 'file_name' parameter is deprecated since 1.1.0 and will be removed in 2.0. "
-    "Use 'filename' instead."
-)
+
+def _rename_warning(old):
+    return (
+        f"The '{old}' parameter is deprecated since 1.1.0 and will be removed in 2.0. "
+        "Use 'filename' instead."
+    )
+
+
+FILE_NAME_WARNING = _rename_warning("file_name")
 
 
 def _deprecations(record):
@@ -254,6 +262,90 @@ def test_pdf_export_signature_shows_the_new_name(export):
     parameters = inspect.signature(export).parameters
     assert "filename" in parameters
     assert "file_name" not in parameters
+
+
+# --- examples.download_file / generate_enhanced_image_as_tiff -------------------
+
+RENAMED_FUNCTIONS = [
+    pytest.param(("download_file", "file_name"), id="download_file"),
+    pytest.param(
+        ("generate_enhanced_image_as_tiff", "output_file_name"),
+        id="generate_enhanced_image_as_tiff",
+        # The module defines the function only when VTK and DPF import.
+        marks=pytest.mark.skipif(
+            not (enhanced_images.HAS_VTK and enhanced_images.HAS_DPF),
+            reason="needs VTK and DPF",
+        ),
+    ),
+]
+
+
+@pytest.fixture(params=RENAMED_FUNCTIONS)
+def renamed(request, monkeypatch):
+    """A renamed function whose work is stubbed out, and the file names it passes on.
+
+    ``leading`` holds the positional arguments that come before ``filename``.
+    """
+    name, old = request.param
+    received = []
+    if name == "download_file":
+
+        def retrieve(url, filename, save_path=None):
+            received.append(filename)
+            return filename
+
+        monkeypatch.setattr(downloads, "check_url_exists", lambda url: True)
+        monkeypatch.setattr(downloads, "_retrieve_file", retrieve)
+        function, leading = downloads.download_file, ()
+    else:
+
+        def generate(model, var_fields, part_name, var_name, output, rotation):
+            received.append(output)
+
+        monkeypatch.setattr(enhanced_images, "_generate_enhanced_image", generate)
+        function = enhanced_images.generate_enhanced_image_as_tiff
+        leading = ("model", "field", "part", "var")
+    return SimpleNamespace(
+        name=name, old=old, function=function, leading=leading, received=received
+    )
+
+
+@pytest.mark.unit
+def test_old_keyword_still_works_with_a_warning(renamed):
+    with _warns_once(_rename_warning(renamed.old)):
+        renamed.function(*renamed.leading, **{renamed.old: "out.file"})
+
+    assert renamed.received == ["out.file"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("by_keyword", [True, False], ids=["keyword", "positional"])
+def test_renamed_function_takes_filename_without_a_warning(renamed, by_keyword):
+    with _no_deprecation_warning():
+        if by_keyword:
+            renamed.function(*renamed.leading, filename="out.file")
+        else:
+            renamed.function(*renamed.leading, "out.file")
+
+    assert renamed.received == ["out.file"]
+
+
+@pytest.mark.unit
+def test_filename_and_the_old_keyword_together_raise_type_error(renamed):
+    with pytest.raises(
+        TypeError, match=f"got both 'filename' and its deprecated alias '{renamed.old}'"
+    ):
+        renamed.function(*renamed.leading, filename="a.file", **{renamed.old: "b.file"})
+
+    assert renamed.received == []
+
+
+@pytest.mark.unit
+def test_the_renamed_functions_keep_their_name_and_new_signature(renamed):
+    assert renamed.function.__name__ == renamed.name
+    parameters = list(inspect.signature(renamed.function).parameters)
+    assert parameters[len(renamed.leading)] == "filename"
+    assert renamed.old not in parameters
 
 
 # --- common_utils.warn_deprecated / renamed_parameter --------------------------

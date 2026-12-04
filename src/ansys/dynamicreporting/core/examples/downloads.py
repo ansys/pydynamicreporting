@@ -29,6 +29,7 @@ import re
 from urllib import parse, request
 
 import ansys.dynamicreporting.core as adr
+from ansys.dynamicreporting.core.common_utils import renamed_parameter
 
 
 class RemoteFileNotFoundError(FileNotFoundError):
@@ -132,8 +133,9 @@ def _retrieve_file(
     return local_path
 
 
+@renamed_parameter("file_name", "filename", since="1.1.0", removed_in="2.0")
 def download_file(
-    file_name: str,
+    filename: str,
     directory: str | None = None,
     save_path: str | None = None,
 ) -> str:
@@ -141,8 +143,12 @@ def download_file(
 
     Parameters
     ----------
-    file_name : str
+    filename : str
         File to download.
+
+        .. versionchanged:: 1.1.0
+            Renamed from ``file_name``, which still works as a deprecated
+            keyword until 2.0.
     directory : str, optional
         Ansys example data repository directory where specified file is located. If not specified, looks for the file
         in the root directory of the repository.
@@ -167,7 +173,7 @@ def download_file(
     '/home/user/.local/share/adr_core/examples/bracket.iges'
     """
 
-    url = _get_file_url(file_name, directory)
+    url = _get_file_url(filename, directory)
     if not check_url_exists(url):
         raise RemoteFileNotFoundError(url)
-    return _retrieve_file(url, file_name, save_path)
+    return _retrieve_file(url, filename, save_path)
