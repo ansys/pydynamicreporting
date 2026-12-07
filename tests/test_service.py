@@ -22,6 +22,7 @@
 
 """This module allows pytest to perform unit testing."""
 
+import json
 from os import path
 from pathlib import Path
 from random import randint
@@ -36,6 +37,7 @@ from ansys.dynamicreporting.core.exceptions import (
     CannotCreateDatabaseError,
     ConnectionToServiceError,
     DatabaseDirNotProvidedError,
+    JSONImportError,
     MissingReportError,
     MissingSession,
     NotValidServer,
@@ -447,4 +449,46 @@ def test_load_templates(adr_service_create) -> None:
         if template.master:
             assert template.name == "A"
             break
+    server.del_objects(templates)
+
+
+@pytest.mark.ado_test
+def test_load_templates_keeps_the_file_root_name(adr_service_create: Service) -> None:
+    server = adr_service_create.serverobj
+    sample_file = Path(__file__).parent / "test_data" / "sample.json"
+    adr_service_create.load_templates(str(sample_file))
+    adr_service_create.load_templates(str(sample_file))
+
+    templates = server.get_objects(objtype=ro.TemplateREST)
+    root_names = [template.name for template in templates if template.parent is None]
+    assert root_names.count("A") == 2
+    assert "A (2)" not in root_names
+    server.del_objects(templates)
+
+
+@pytest.mark.ado_test
+def test_load_templates_raises_and_keeps_existing_reports(
+    adr_service_create: Service, tmp_path: Path
+) -> None:
+    server = adr_service_create.serverobj
+    sample_file = Path(__file__).parent / "test_data" / "sample.json"
+    adr_service_create.load_templates(str(sample_file))
+    templates = server.get_objects(objtype=ro.TemplateREST)
+    existing_guids = {template.guid for template in templates}
+
+    invalid_templates = json.loads(sample_file.read_text(encoding="utf-8"))
+    invalid_templates["Template_3"]["sort_selection"] = "invalid"
+    invalid_file = tmp_path / "invalid_templates.json"
+    invalid_file.write_text(json.dumps(invalid_templates), encoding="utf-8")
+    with pytest.raises(JSONImportError):
+        adr_service_create.load_templates(str(invalid_file))
+
+    remaining_templates = server.get_objects(objtype=ro.TemplateREST)
+    assert {template.guid for template in remaining_templates} == existing_guids
+
+    broken_file = tmp_path / "broken.json"
+    broken_file.write_text('{"broken": ', encoding="utf-8")
+    with pytest.raises(JSONImportError):
+        adr_service_create.load_templates(str(broken_file))
+
     server.del_objects(templates)

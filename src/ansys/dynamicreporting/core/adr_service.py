@@ -1043,6 +1043,8 @@ class Service:
         """
         Load templates given a JSON-formatted file.
         There will be some interactive inputs if required.
+        The root template keeps the name it has in the file, even if a report with that
+        name already exists.
 
         Parameters
         ----------
@@ -1052,6 +1054,12 @@ class Service:
         Returns
         -------
             None.
+
+        Raises
+        ------
+        JSONImportError
+            If the file is not valid JSON or does not hold a valid template tree, or
+            creating or uploading a template fails. The error is also logged.
 
         Examples
         --------
@@ -1066,51 +1074,14 @@ class Service:
         try:
             with open(json_file_path, encoding="utf-8") as file:
                 templates_json = json.load(file)
-        except json.JSONDecodeError as je:
+        except ValueError as exc:
             self.logger.error(
                 "The loaded JSON file does not have a correct JSON format!\n"
-                f"Please check your JSON file path.\nError details: {je}"
+                f"Please check your JSON file path.\nError details: {exc}"
             )
-            return
-
-        # Address root name conflict
-        # 1. Find the root. Without one, skip the rename: the import below
-        #    validates the file and reports what is wrong with it.
-        root_attr = next(
-            (
-                template_attr
-                for template_attr in templates_json.values()
-                if isinstance(template_attr, dict)
-                and "parent" in template_attr
-                and template_attr["parent"] is None
-            ),
-            None,
-        )
-        if root_attr is not None:
-            loaded_root_name = root_attr["name"]
-
-            # 2. Compare with the existing root template(s)
-            templates = self.serverobj.get_objects(objtype=report_objects.TemplateREST)
-            existing_root_names = set()
-            for template in templates:
-                if template.master:
-                    existing_root_names.add(template.name)
-
-            if loaded_root_name in existing_root_names:
-                num_copies = 1
-                for name in existing_root_names:
-                    if (
-                        name.startswith(loaded_root_name)
-                        and len(name) > len(loaded_root_name) + 2
-                        and name[len(loaded_root_name) + 1] == "("
-                    ):
-                        num_copies += 1
-                renamed_root_name = f"{loaded_root_name} ({num_copies + 1})"
-                self.logger.warning(
-                    "The root name in the JSON conflicts with one of the existing templates': "
-                    f"'{loaded_root_name}'. In order to proceed, it is automatically renamed to: '{renamed_root_name}'"
-                )
-                root_attr["name"] = renamed_root_name
+            raise JSONImportError(
+                extra_detail=f"{json_file_path} is not valid JSON: {exc}"
+            ) from exc
 
         try:
             self.serverobj.load_templates(templates_json, self.logger)
@@ -1119,6 +1090,7 @@ class Service:
                 "The loaded JSON file does not conform to the schema!\nPlease check your JSON file.\n"
                 f"Error details: {e}"
             )
+            raise
 
     def __checkport__(self):
         """
