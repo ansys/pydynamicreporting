@@ -66,7 +66,7 @@ from django.http import HttpRequest
 
 from .base import ObjectSet
 from .html_exporter import ServerlessReportExporter
-from .item import Dataset, Item, Session
+from .item import Dataset, FilePayloadMixin, Item, Session, Table
 from .template import PPTXLayout, Template
 from ..adr_utils import get_logger
 from ..compatibility import get_compatibility_warning_for_install_version
@@ -79,6 +79,7 @@ from ..exceptions import (
     ImproperlyConfiguredError,
     InvalidAnsysPath,
     InvalidPath,
+    JSONImportError,
     StaticFilesCollectionError,
 )
 from ..utils import report_utils
@@ -1310,6 +1311,95 @@ class ADR:
         root_template = self._populate_template(root_id_str, root_attr, None)
         root_template.save()
         self._build_templates_from_parent(root_id_str, root_template, templates)
+
+    def import_items_from_json(self, document: str | Path | dict) -> int:
+        """Import report items from a JSON document into the database.
+
+        .. note::
+
+           **Beta.** The document format and this API may change in a future
+           release.
+
+        Every item is checked and built first, and nothing is saved unless every
+        item is valid. Relative file paths resolve against the folder that holds
+        the JSON file, or against the current working directory for a dict.
+
+        Parameters
+        ----------
+        document : str, pathlib.Path, or dict
+            Path to the JSON document, or the already-decoded document.
+
+        Returns
+        -------
+        int
+            Number of items created.
+
+        Raises
+        ------
+        InvalidPath
+            If the JSON file is missing or can't be read.
+        JSONImportError
+            If the document or any of its items is invalid, or the items can't
+            be saved. The message lists every problem.
+        RuntimeError
+            If ADR has not been set up.
+        """
+        # Imported here so that importing the package doesn't load the import code.
+        from ..utils.json_item_import import build_items, load_document
+
+        self.ensure_setup()
+        application, raw_items, base_dir = load_document(document, self._logger)
+        if not raw_items:
+            return 0
+        try:
+            if application is None:
+                session = self._session
+            else:
+                session = Session(application=application)
+
+            def build(item_type, fields, attrs):
+                item_cls = Item._type_registry[item_type]
+                obj = item_cls(session=session, dataset=self._dataset, **fields)
+                for key, value in attrs.items():
+                    setattr(obj, key, value)
+                return obj
+
+            objs = build_items(
+                raw_items,
+                build,
+                item_types=Item._type_registry.keys(),
+                file_types=[
+                    item_type
+                    for item_type, item_cls in Item._type_registry.items()
+                    if issubclass(item_cls, FilePayloadMixin)
+                ],
+                extra_attrs={Table.type: Table._properties},
+                base_dir=base_dir,
+                logger=self._logger,
+            )
+            # A new session goes first, so the items can point to it.
+            to_save = objs if application is None else [session, *objs]
+            try:
+                ADR.create_objects(to_save)
+            except Exception:
+                try:
+                    # Finds only the items that were saved. Each item's delete()
+                    # also removes its media file.
+                    Item.filter(guid__in=[obj.guid for obj in objs]).delete()
+                    if application is not None and session.saved:
+                        session.delete()
+                except Exception as cleanup_exc:
+                    # Never let a cleanup error hide the error that caused the cleanup.
+                    self._logger.warning(
+                        "Could not remove the partially imported items: %s", cleanup_exc
+                    )
+                raise
+        except JSONImportError:
+            raise
+        except Exception as exc:
+            self._logger.exception("The JSON import failed.")
+            raise JSONImportError(extra_detail=str(exc)) from exc
+        return len(objs)
 
     @staticmethod
     def get_report(**kwargs) -> Template:
