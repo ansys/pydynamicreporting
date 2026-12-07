@@ -156,20 +156,67 @@ def test_load_templates_preserves_remote_branch_parents(monkeypatch):
     templates = json.loads(sample_file.read_text(encoding="utf-8"))
     templates["Template_1"]["children"] = ["Template_4"]
     templates["Template_4"] = dict(templates["Template_3"], name="E", parent="Template_1")
-    saved_templates = []
     server = r.Server()
-
-    def save_templates(objects):
-        saved_templates.extend(objects if isinstance(objects, list) else [objects])
-
+    save_templates = Mock(return_value=requests.codes.ok)
     monkeypatch.setattr(server, "put_objects", save_templates)
 
     server.load_templates(templates)
 
+    (saved_templates,) = save_templates.call_args.args
     by_name = {template.name: template for template in saved_templates}
     assert set(by_name) == {"A", "B", "C", "D", "E"}
     assert by_name["E"].parent == by_name["B"].guid
     assert by_name["D"].parent == by_name["C"].guid
+
+
+@pytest.mark.unit
+def test_remote_load_templates_uploads_nothing_when_a_setter_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sample_file = Path(__file__).parent / "test_data" / "sample.json"
+    templates = json.loads(sample_file.read_text(encoding="utf-8"))
+    templates["Template_3"]["sort_selection"] = "invalid"
+    server = r.Server()
+    put_objects = Mock()
+    del_objects = Mock()
+    monkeypatch.setattr(server, "put_objects", put_objects)
+    monkeypatch.setattr(server, "del_objects", del_objects)
+
+    with pytest.raises(JSONImportError) as exc_info:
+        server.load_templates(templates)
+
+    assert isinstance(exc_info.value.__cause__, ValueError)
+    put_objects.assert_not_called()
+    del_objects.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "status, error",
+    [(requests.codes.internal_server_error, None), (None, RuntimeError("connection lost"))],
+)
+def test_remote_load_templates_removes_a_failed_upload(
+    monkeypatch: pytest.MonkeyPatch, status: int | None, error: RuntimeError | None
+) -> None:
+    sample_file = Path(__file__).parent / "test_data" / "sample.json"
+    templates = json.loads(sample_file.read_text(encoding="utf-8"))
+    server = r.Server()
+    put_objects = Mock(return_value=status, side_effect=error)
+    del_objects = Mock(return_value=requests.codes.ok)
+    monkeypatch.setattr(server, "put_objects", put_objects)
+    monkeypatch.setattr(server, "del_objects", del_objects)
+
+    with pytest.raises(JSONImportError):
+        server.load_templates(templates)
+
+    put_objects.assert_called_once()
+    (uploaded,) = put_objects.call_args.args
+    assert len(uploaded) == 4
+    assert {template.name for template in uploaded} == {"A", "B", "C", "D"}
+    assert uploaded[0].name == "A"
+    assert [delete_call.args for delete_call in del_objects.call_args_list] == [
+        ([template],) for template in reversed(uploaded)
+    ]
 
 
 def test_copy_item(adr_service_query, tmp_path, get_exec) -> None:

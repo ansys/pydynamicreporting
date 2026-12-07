@@ -1413,6 +1413,9 @@ class Server:
         """
         Load templates from a Python dict.
 
+        All templates are built before any is uploaded. If the upload fails, the
+        templates it already created are removed.
+
         Parameters
         ----------
         templates : dict
@@ -1423,33 +1426,74 @@ class Server:
         Raises
         ------
         JSONImportError
-            If the mapping is not a valid template tree, or creating or saving a template
-            fails. The original error is chained as ``__cause__``.
+            If the mapping is not a valid template tree, creating or saving a template
+            fails, or the server rejects the upload. The original error is chained as
+            ``__cause__``.
         """
         # Fall back to the package logger, so warnings are never silently dropped.
         logger = logger or logging.getLogger("ansys.dynamicreporting.core")
         try:
             root_id_str = common_utils.validate_template_tree(templates, logger)
-            root_attr = templates[root_id_str]
-            root_template = self._populate_template(root_id_str, root_attr, None, logger)
-            self.put_objects(root_template)
-            self._build_templates_from_parent(root_id_str, root_template, templates, logger)
+            root_template = self._populate_template(
+                root_id_str, templates[root_id_str], None, logger
+            )
+            # Build every template before uploading, so a bad value uploads nothing.
+            to_push = [root_template]
+            self._build_templates_from_parent(
+                root_id_str, root_template, templates, to_push, logger
+            )
+            try:
+                status = self.put_objects(to_push)
+            except Exception:
+                self._remove_imported(to_push, logger)
+                raise
+            if status != requests.codes.ok:
+                # Read before the cleanup, which can overwrite _last_error.
+                error = self._last_error
+                self._remove_imported(to_push, logger)
+                raise JSONImportError(
+                    extra_detail=f"the server rejected the import (HTTP {status}): {error}"
+                )
         except JSONImportError:
             raise
         except Exception as exc:
             logger.exception("The JSON import failed.")
             raise JSONImportError(extra_detail=str(exc)) from exc
 
+    def _create_import_template(
+        self,
+        name: str,
+        parent: report_objects.TemplateREST | None,
+        report_type: str,
+    ) -> report_objects.TemplateREST:
+        """Create a template for an import, linking it only to its parent.
+
+        ``create_template`` also lists the new template in ``parent.children``. The
+        server rejects a parent that lists children it does not have yet, and it builds
+        each parent's children list itself as the children are saved.
+        """
+        template = self.create_template(name=name, report_type=report_type)
+        if parent is not None:
+            template.parent = parent.guid
+        return template
+
     def _populate_template(self, id_str, attr, parent_template, logger=None):
-        return populate_template(id_str, attr, parent_template, self.create_template, logger)
+        return populate_template(
+            id_str, attr, parent_template, self._create_import_template, logger
+        )
 
     def _build_templates_from_parent(
         self,
         parent_id_str: str,
         parent_template: report_objects.TemplateREST,
         templates_json: dict,
+        built: list[report_objects.TemplateREST],
         logger: logging.Logger | None = None,
     ) -> None:
+        """Build the child templates of ``parent_id_str`` locally and append them to ``built``.
+
+        Parents always come before their children in ``built``.
+        """
         children_id_strs = templates_json[parent_id_str]["children"]
         if not children_id_strs:
             return
@@ -1462,10 +1506,12 @@ class Server:
             )
             child_templates.append(child_template)
 
-        self.put_objects(child_templates)
+        built.extend(child_templates)
 
         for child_id_str, child_template in zip(children_id_strs, child_templates):
-            self._build_templates_from_parent(child_id_str, child_template, templates_json, logger)
+            self._build_templates_from_parent(
+                child_id_str, child_template, templates_json, built, logger
+            )
 
     _IMPORT_PAYLOAD_SETTERS: dict[str, Callable[[report_objects.ItemREST, object], None]] = {
         report_objects.ItemREST.type_str: report_objects.ItemREST.set_payload_string,
