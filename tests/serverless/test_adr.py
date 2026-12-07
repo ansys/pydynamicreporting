@@ -23,6 +23,7 @@
 import importlib
 import json
 import os
+import stat
 import sys
 import uuid
 from pathlib import Path
@@ -2372,3 +2373,33 @@ def test_export_report_as_browser_pdf_render_failure_preserves_destination(
         assert output_path.read_bytes() == b"Existing PDF contents"
     else:
         assert not output_path.exists()
+
+
+@pytest.mark.ado_test
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
+def test_export_report_as_browser_pdf_keeps_file_permissions(
+    adr_serverless: ADR, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ansys.dynamicreporting.core.serverless import BasicLayout, Template
+
+    template = adr_serverless.create_template(BasicLayout, name="PDFFilePermissions", parent=None)
+    output_path = tmp_path / "report.pdf"
+    pdf_stream = b"%PDF-original"
+
+    def render_pdf(self: ADR, template: Template, **kwargs: object) -> bytes:
+        return pdf_stream
+
+    monkeypatch.setattr(ADR, "_render_template_as_browser_pdf", render_pdf)
+    umask = os.umask(0)
+    os.umask(umask)
+
+    adr_serverless.export_report_as_browser_pdf(filename=output_path, guid=template.guid)
+
+    assert stat.S_IMODE(output_path.stat().st_mode) == 0o666 & ~umask
+
+    os.chmod(output_path, 0o640)
+    pdf_stream = b"%PDF-replacement"
+    adr_serverless.export_report_as_browser_pdf(filename=output_path, guid=template.guid)
+
+    assert stat.S_IMODE(output_path.stat().st_mode) == 0o640
+    assert output_path.read_bytes() == b"%PDF-replacement"

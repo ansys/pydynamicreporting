@@ -2116,8 +2116,9 @@ class ADR:
         Notes
         -----
         An existing output file is replaced only after the new PDF is fully
-        written, so a failed export leaves it unchanged. If ``filename`` is an
-        existing directory, ``IsADirectoryError`` is raised before rendering.
+        written, so a failed export leaves it unchanged. A new PDF gets the default
+        file permissions, and a replaced PDF keeps its permissions. If ``filename``
+        is an existing directory, ``IsADirectoryError`` is raised before rendering.
 
         Browser-PDF readiness waits cover ADR-owned signals such as web-component
         initialization, fonts, MathJax, Plotly, images, and videos. HTML items and
@@ -2178,17 +2179,19 @@ class ADR:
         # Write to a temporary file in the destination folder, then move it over the
         # destination. An existing PDF is replaced only by a complete new one, and a
         # failed write leaves no partial file. The same folder keeps both files on one
-        # filesystem, which os.replace needs.
-        temp_file = tempfile.NamedTemporaryFile(
-            dir=output_path.parent, prefix=f"{output_path.name}.", suffix=".tmp", delete=False
-        )
+        # filesystem, which os.replace needs. "xb" creates the file with the process's
+        # normal permissions; tempfile would make it readable by its owner only.
+        temp_path = output_path.with_name(f"{output_path.name}.{uuid.uuid4().hex}.tmp")
         try:
-            with temp_file:
+            with temp_path.open("xb") as temp_file:
                 temp_file.write(pdf_stream)
-            os.replace(temp_file.name, output_path)
+            if output_path.exists():
+                # Keep the permissions of the PDF being replaced.
+                shutil.copymode(output_path, temp_path)
+            os.replace(temp_path, output_path)
         except BaseException:
             # BaseException also covers KeyboardInterrupt and SystemExit.
-            Path(temp_file.name).unlink(missing_ok=True)
+            temp_path.unlink(missing_ok=True)
             raise
         self._logger.info(f"Successfully exported browser PDF to: {output_path}")
 
