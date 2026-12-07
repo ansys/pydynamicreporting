@@ -1776,8 +1776,7 @@ def test_check_templates_id_name(adr_service_create) -> bool:
     }
     with pytest.raises(
         JSONImportError,
-        match="The loaded JSON file has an invalid template name: 'WRONG_NAME' as the key.\n"
-        "Please note that the naming convention is 'Template_{NONE_NEGATIVE_NUMBER}'",
+        match=re.escape("Missing parent template 'Template_0' for 'Template_1'."),
     ):
         server.load_templates(templates_json)
 
@@ -1829,11 +1828,7 @@ def test_check_templates_parent_name(adr_service_create) -> bool:
     }
     with pytest.raises(
         JSONImportError,
-        match=(
-            "The loaded JSON file has an invalid template name: 'WRONG_NAME' "
-            "that does not have the correct name convention under the key: 'parent' of 'Template_1'\n"
-            "Please note that the naming convention is 'Template_{NONE_NEGATIVE_NUMBER}'"
-        ),
+        match=re.escape("Missing parent template 'WRONG_NAME' for 'Template_1'."),
     ):
         server.load_templates(templates_json)
     templates = server.get_objects(objtype=ro.TemplateREST)
@@ -1887,11 +1882,7 @@ def test_check_templates_children_name(adr_service_create) -> bool:
     }
     with pytest.raises(
         JSONImportError,
-        match=(
-            "The loaded JSON file has an invalid template name: 'WRONG_NAME' "
-            "that does not have the correct name convention under the key: 'children' of 'Template_0'\n"
-            "Please note that the naming convention is 'Template_{NONE_NEGATIVE_NUMBER}'"
-        ),
+        match=re.escape("Missing child template 'WRONG_NAME' under 'Template_0'."),
     ):
         server.load_templates(templates_json)
 

@@ -382,26 +382,14 @@ def get_install_info(
     return resolved_install.install_dir, resolved_install.version
 
 
-def _check_template_name_convention(template_name: str | None) -> bool:
-    if template_name is None:
-        return True
-    if not isinstance(template_name, str):
-        return False
-    parts = template_name.split("_")
-    return len(parts) == 2 and parts[0] == "Template" and parts[1].isdigit()
-
-
 def _check_template(
     template_id_str: str, template_attr: dict, logger: logging.Logger | None = None
 ) -> None:
     if not isinstance(template_attr, dict):
         raise JSONImportError(f"The entries under '{template_id_str}' must be a dictionary.")
-    # Check template_id_str
-    if template_id_str is None or not _check_template_name_convention(template_id_str):
-        raise JSONImportError(
-            f"The loaded JSON file has an invalid template name: '{template_id_str}' as the key.\n"
-            "Please note that the naming convention is 'Template_{NONE_NEGATIVE_NUMBER}'"
-        )
+    # Labels only link parents and children inside the file, so any string works.
+    if not isinstance(template_id_str, str):
+        raise JSONImportError(f"The template label {template_id_str!r} must be a string.")
 
     # Check missing necessary keys
     for necessary_key in JSON_NECESSARY_KEYS:
@@ -414,20 +402,15 @@ def _check_template(
     if not isinstance(template_attr["children"], list):
         raise JSONImportError(f"The 'children' entry under '{template_id_str}' must be a list.")
 
-    # Check parent and children template name convention
-    if not _check_template_name_convention(template_attr["parent"]):
+    if template_attr["parent"] is not None and not isinstance(template_attr["parent"], str):
         raise JSONImportError(
-            f"The loaded JSON file has an invalid template name: '{template_attr['parent']}' "
-            f"that does not have the correct name convention under the key: 'parent' of '{template_id_str}'\n"
-            "Please note that the naming convention is 'Template_{NONE_NEGATIVE_NUMBER}'"
+            f"The 'parent' entry under '{template_id_str}' must be a string or null."
         )
 
     for child_name in template_attr["children"]:
-        if child_name is None or not _check_template_name_convention(child_name):
+        if not isinstance(child_name, str):
             raise JSONImportError(
-                f"The loaded JSON file has an invalid template name: '{child_name}' "
-                f"that does not have the correct name convention under the key: 'children' of '{template_id_str}'\n"
-                "Please note that the naming convention is 'Template_{NONE_NEGATIVE_NUMBER}'"
+                f"Each 'children' entry under '{template_id_str}' must be a string."
             )
 
     # Add warnings to the logger about the extra keys
