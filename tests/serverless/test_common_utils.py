@@ -620,6 +620,7 @@ def test_get_install_info_with_ceidev(monkeypatch, tmp_path):
         ("duplicate_child", "listed more than once"),
         ("missing_child", "Missing child"),
         ("missing_children", "children"),
+        ("children_not_list", "must be a list"),
         ("missing_parent", "Missing parent"),
         ("parent_mismatch", "does not match"),
         ("root_cycle", "cycle"),
@@ -643,6 +644,8 @@ def test_validate_template_tree_rejects_malformed_files(fault: str, message: str
         del templates["Template_3"]
     elif fault == "missing_children":
         del templates["Template_3"]["children"]
+    elif fault == "children_not_list":
+        templates["Template_3"]["children"] = None
     elif fault == "missing_parent":
         templates["Template_3"]["parent"] = "Template_99"
     elif fault == "parent_mismatch":
