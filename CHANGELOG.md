@@ -17,6 +17,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE` environment variables while it runs.
 - The default ADR install version is now 27.2 (`272`). When no installation or
   version is given, install discovery probes 27.2, then 27.1, then 26.1.
+- Template imports (`ADR.load_templates`, `ADR.load_templates_from_file`,
+  `Server.load_templates`, `Server.load_templates_from_file` and
+  `Service.load_templates`) raise `JSONImportError`, an `ADRException`, for every
+  failure: invalid JSON, an invalid template tree, an invalid template value or a
+  failed upload. The original error is chained as `__cause__`. Before, they
+  raised `TemplateEditorJSONLoadingError` (a `RuntimeError`), `ValueError`,
+  `TypeError` or other errors depending on the problem.
+- `Service.load_templates` raises `JSONImportError` when an import fails, in
+  addition to logging it. Before, invalid JSON and invalid files were only logged.
+- `Service.load_templates` no longer renames the root template when a report with
+  the same name exists. The root keeps the name from the file.
+- Template JSON files are checked as a whole before anything is created: exactly
+  one root, every parent and child present, each template listed once under its
+  parent, and no cycles.
+- Template labels such as `Template_0` can be any string. They only link parents
+  and children within the file.
+- Serverless `Image` accepts ordinary (non-enhanced) TIFF files and stores them as
+  PNG. Images in a mode PNG cannot store, such as `F`, `CMYK` or `YCbCr`, raise
+  `ADRException` when the `Image` is created.
+- Serverless browser-PDF export creates missing parent folders and raises
+  `IsADirectoryError` before rendering when `filename` is a folder. An existing PDF
+  is replaced only by a complete new one.
+
+### Deprecated
+
+- `ansys.dynamicreporting.core.utils.exceptions.TemplateEditorJSONLoadingError`.
+  Importing it returns `JSONImportError` and emits a `DeprecationWarning`.
 
 ### Fixed
 
@@ -44,6 +71,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   over an older installation.
 - Browser-PDF warnings about a missing or damaged browser package now go to the
   logger used by the export instead of the package's default logger.
+- A serverless template import that fails no longer leaves part of the template
+  tree in the database.
+- A remote template import checks every template value before uploading, and
+  removes the templates it uploaded if the upload fails.
+- `Service.load_templates` no longer deletes an existing report whose name matches
+  the root of a file that fails to import.
+- `Service.load_templates` no longer crashes with `UnboundLocalError`, `KeyError`
+  or `AttributeError` on a file without a usable root template.
+- Remote template imports attached every grandchild to the last child of its
+  parent (#650).
+- Orphaned templates in a JSON file are reported instead of being silently
+  skipped.
+- Retrying `Image.save` after a failed PNG conversion no longer stores the
+  original image bytes under a `.png` name.
+- `is_enhanced` returns the image to its first page, so a plain multi-page TIFF is
+  stored from its first page instead of a later one.
+- Serverless browser-PDF export keeps normal file permissions on Linux: a new PDF
+  gets the default permissions and a replaced PDF keeps its own.
 
 ## [1.0.0rc4] - 2026-11-02
 
