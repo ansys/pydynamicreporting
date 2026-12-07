@@ -1741,7 +1741,7 @@ def test_load_templates_from_file_requires_root(adr_serverless, tmp_path, templa
 
 
 @pytest.mark.ado_test
-def test_load_templates_rolls_back_invalid_child(adr_serverless):
+def test_load_templates_rejects_an_invalid_file_before_saving(adr_serverless):
     from ansys.dynamicreporting.core.serverless import Template
 
     sample_file = Path(__file__).parent.parent / "test_data" / "sample.json"
