@@ -1778,6 +1778,31 @@ def test_load_templates_rolls_back_child_save_failure(adr_serverless, monkeypatc
 
 
 @pytest.mark.ado_test
+@pytest.mark.parametrize(
+    "field, value, error, message",
+    [
+        ("params", [], TypeError, "must be a dictionary"),
+        ("sort_selection", "invalid", ValueError, "not among the acceptable inputs"),
+    ],
+)
+def test_load_templates_rolls_back_invalid_child_field(
+    adr_serverless, field, value, error, message
+):
+    from ansys.dynamicreporting.core.serverless import Template
+
+    sample_file = Path(__file__).parent.parent / "test_data" / "sample.json"
+    templates = json.loads(sample_file.read_text(encoding="utf-8"))
+    # Template_3 is created last, after its ancestors are saved.
+    templates["Template_3"][field] = value
+    existing_guids = set(Template.filter().values_list("guid", flat=True))
+
+    with pytest.raises(error, match=message):
+        adr_serverless.load_templates(templates)
+
+    assert set(Template.filter().values_list("guid", flat=True)) == existing_guids
+
+
+@pytest.mark.ado_test
 def test_render_report_as_browser_pdf_success(adr_serverless, monkeypatch):
     from ansys.dynamicreporting.core.serverless import BasicLayout
     from ansys.dynamicreporting.core.serverless.html_exporter import (
