@@ -86,7 +86,8 @@ such as ``name`` or ``guid``.
 Missing parent folders are created. If ``filename`` names an existing folder,
 the method raises ``IsADirectoryError`` before it renders anything. An existing
 PDF at ``filename`` is replaced only after the new PDF is fully written, so a
-failed export leaves it unchanged.
+failed export leaves it unchanged. A new PDF gets the default file permissions,
+and a replaced PDF keeps its permissions.
 
 Page sizes
 ----------

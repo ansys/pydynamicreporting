@@ -954,6 +954,7 @@ class Service:
         report_name : str
             Name of the report in the database. The name must be for a top-level report, not a name
             of a subsection within a report.
+            If several top-level reports have this name, the first one found is returned.
 
         Returns
         -------
