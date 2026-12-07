@@ -35,7 +35,7 @@ jobs:
         run: uv lock --locked
 
       - name: PyAnsys code style checks
-        uses: ansys/actions/code-style@v11.1.5
+        uses: ansys/actions/code-style@v11.2.0
         with:
           python-version: ${{ env.MAIN_PYTHON_VERSION }}
           show-diff-on-failure: false
@@ -59,7 +59,7 @@ jobs:
         uses: ./.github/actions/setup-env
 
       - name: Build wheelhouse
-        uses: ansys/actions/build-wheelhouse@v11.1.5
+        uses: ansys/actions/build-wheelhouse@v11.2.0
         with:
           library-name: ${{ env.PACKAGE_NAME }}
           operating-system: ${{ matrix.os }}
@@ -96,7 +96,7 @@ jobs:
         uses: ./.github/actions/setup-env
 
       - name: Run Ansys documentation building action
-        uses: ansys/actions/doc-build@v11.1.5
+        uses: ansys/actions/doc-build@v11.2.0
         with:
           python-version: ${{ env.MAIN_PYTHON_VERSION }}
           check-links: false
@@ -182,7 +182,7 @@ jobs:
         uses: ./.github/actions/setup-env
 
       - name: Deploy the latest documentation
-        uses: ansys/actions/doc-deploy-dev@v11.1.5
+        uses: ansys/actions/doc-deploy-dev@v11.2.0
         if: ${{ !env.ACT }}
         with:
           cname: ${{ env.DOCUMENTATION_CNAME }}
