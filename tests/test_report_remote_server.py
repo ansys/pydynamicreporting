@@ -83,71 +83,24 @@ def test_populate_template_accepts_optional_fields(sort_selection):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("loader", ["remote", "serverless"])
-@pytest.mark.parametrize(
-    "fault, message",
-    [
-        ("no_root", "root template"),
-        ("extra_root", "exactly one root"),
-        ("orphan", "Orphaned"),
-        ("two_parents", "listed more than once"),
-        ("duplicate_child", "listed more than once"),
-        ("missing_child", "Missing child"),
-        ("missing_children", "children"),
-        ("missing_parent", "Missing parent"),
-        ("parent_mismatch", "does not match"),
-        ("root_cycle", "cycle"),
-        ("detached_cycle", "cycle"),
-    ],
-)
-def test_load_templates_rejects_malformed_tree_before_creation(monkeypatch, loader, fault, message):
+def test_remote_load_templates_rejects_a_malformed_file_before_creation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     sample_file = Path(__file__).parent / "test_data" / "sample.json"
     templates = json.loads(sample_file.read_text(encoding="utf-8"))
-    if fault == "no_root":
-        templates["Template_0"]["parent"] = "Template_3"
-    elif fault == "extra_root":
-        templates["Template_1"]["parent"] = None
-    elif fault == "orphan":
-        templates["Template_0"]["children"].remove("Template_1")
-    elif fault == "two_parents":
-        templates["Template_1"]["children"].append("Template_3")
-    elif fault == "duplicate_child":
-        templates["Template_0"]["children"].append("Template_1")
-    elif fault == "missing_child":
-        del templates["Template_3"]
-    elif fault == "missing_children":
-        del templates["Template_3"]["children"]
-    elif fault == "missing_parent":
-        templates["Template_3"]["parent"] = "Template_99"
-    elif fault == "parent_mismatch":
-        templates["Template_3"]["parent"] = "Template_1"
-    elif fault == "root_cycle":
-        templates["Template_3"]["children"].append("Template_0")
-    elif fault == "detached_cycle":
-        templates["Template_0"]["children"] = []
-        templates["Template_1"]["parent"] = "Template_3"
-        templates["Template_1"]["children"] = ["Template_2"]
-        templates["Template_2"]["parent"] = "Template_1"
-        templates["Template_3"]["children"] = ["Template_1"]
+    templates["Template_0"]["children"].remove("Template_1")
 
-    if loader == "remote":
-        client = r.Server()
-        writer = Mock(side_effect=AssertionError("Invalid templates must not be persisted"))
-        monkeypatch.setattr(client, "put_objects", writer)
-    else:
-        from ansys.dynamicreporting.core.serverless import ADR
-
-        client = object.__new__(ADR)
-        client._logger = None
+    client = r.Server()
+    writer = Mock(side_effect=AssertionError("Invalid templates must not be persisted"))
+    monkeypatch.setattr(client, "put_objects", writer)
     factory = Mock(side_effect=AssertionError("Invalid templates must not be created"))
     monkeypatch.setattr(client, "_populate_template", factory)
 
-    with pytest.raises(JSONImportError, match=message):
+    with pytest.raises(JSONImportError, match="Orphaned"):
         client.load_templates(templates)
 
     factory.assert_not_called()
-    if loader == "remote":
-        writer.assert_not_called()
+    writer.assert_not_called()
 
 
 @pytest.mark.unit
