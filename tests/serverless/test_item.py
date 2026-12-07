@@ -1130,6 +1130,23 @@ def test_item_is_enhanced(adr_serverless, filename, enhanced):
 
 
 @pytest.mark.ado_test
+def test_image_enhanced_resets_for_a_new_file(adr_serverless: ADR) -> None:
+    from ansys.dynamicreporting.core.serverless import Image
+
+    test_data = Path(__file__).parent / "test_data"
+    intro_image = Image(
+        name="test_image_enhanced_resets_for_a_new_file",
+        content=str(test_data / "case.tif"),
+        tags="dp=dp227 section=data",
+        source="sls-test",
+    )
+    assert intro_image.enhanced is True
+
+    intro_image.content = str(test_data / "nexus_logo.png")
+    assert intro_image.enhanced is False
+
+
+@pytest.mark.ado_test
 def test_file_size_zero_fails_validation(adr_serverless):
     from ansys.dynamicreporting.core.serverless import File
 

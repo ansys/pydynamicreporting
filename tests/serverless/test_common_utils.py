@@ -625,6 +625,10 @@ def test_get_install_info_with_ceidev(monkeypatch, tmp_path):
         ("parent_mismatch", "does not match"),
         ("root_cycle", "cycle"),
         ("detached_cycle", "cycle"),
+        ("label_not_string", "must be a string"),
+        ("entry_not_dict", "must be a dictionary"),
+        ("filter_not_string", "filter must be a string"),
+        ("mapping_not_dict", "Templates must be a dictionary"),
     ],
 )
 def test_validate_template_tree_rejects_malformed_files(fault: str, message: str) -> None:
@@ -658,6 +662,14 @@ def test_validate_template_tree_rejects_malformed_files(fault: str, message: str
         templates["Template_1"]["children"] = ["Template_2"]
         templates["Template_2"]["parent"] = "Template_1"
         templates["Template_3"]["children"] = ["Template_1"]
+    elif fault == "label_not_string":
+        templates[0] = templates.pop("Template_3")
+    elif fault == "entry_not_dict":
+        templates["Template_3"] = "not a template"
+    elif fault == "filter_not_string":
+        templates["Template_3"]["item_filter"] = 5
+    elif fault == "mapping_not_dict":
+        templates = [templates]
 
     with pytest.raises(JSONImportError, match=message):
         validate_template_tree(templates)
