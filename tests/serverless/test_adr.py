@@ -1796,9 +1796,10 @@ def test_load_templates_rolls_back_invalid_child_field(
     templates["Template_3"][field] = value
     existing_guids = set(Template.filter().values_list("guid", flat=True))
 
-    with pytest.raises(error, match=message):
+    with pytest.raises(JSONImportError, match=message) as exc_info:
         adr_serverless.load_templates(templates)
 
+    assert isinstance(exc_info.value.__cause__, error)
     assert set(Template.filter().values_list("guid", flat=True)) == existing_guids
 
 

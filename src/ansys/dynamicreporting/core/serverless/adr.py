@@ -1281,18 +1281,18 @@ class ADR:
         FileNotFoundError
             If the file does not exist.
         JSONImportError
-            If the file does not define a single consistent template tree,
-            or a template entry is invalid.
-        TypeError
-            If the ``params`` of a template is not a dictionary.
-        ValueError
-            If the ``sort_selection`` of a template is invalid.
+            If the file is not valid JSON or does not hold a valid template tree, or
+            creating or saving a template fails. The original error is chained as
+            ``__cause__``.
         """
         if not Path(file_path).exists():
             raise FileNotFoundError(f"The file '{file_path}' does not exist.")
 
-        with open(file_path, encoding="utf-8") as f:
-            templates_json = json.load(f)
+        try:
+            with open(file_path, encoding="utf-8") as f:
+                templates_json = json.load(f)
+        except ValueError as exc:
+            raise JSONImportError(extra_detail=f"{file_path} is not valid JSON: {exc}") from exc
 
         self.load_templates(templates_json)
 
@@ -1308,19 +1308,21 @@ class ADR:
         Raises
         ------
         JSONImportError
-            If the mapping does not define a single consistent template tree,
-            or a template entry is invalid.
-        TypeError
-            If the ``params`` of a template is not a dictionary.
-        ValueError
-            If the ``sort_selection`` of a template is invalid.
+            If the mapping is not a valid template tree, or creating or saving a template
+            fails. The original error is chained as ``__cause__``.
         """
-        root_id_str = validate_template_tree(templates, self._logger)
-        with transaction.atomic():
-            root_attr = templates[root_id_str]
-            root_template = self._populate_template(root_id_str, root_attr, None)
-            root_template.save()
-            self._build_templates_from_parent(root_id_str, root_template, templates)
+        try:
+            root_id_str = validate_template_tree(templates, self._logger)
+            with transaction.atomic():
+                root_attr = templates[root_id_str]
+                root_template = self._populate_template(root_id_str, root_attr, None)
+                root_template.save()
+                self._build_templates_from_parent(root_id_str, root_template, templates)
+        except JSONImportError:
+            raise
+        except Exception as exc:
+            self._logger.exception("The JSON import failed.")
+            raise JSONImportError(extra_detail=str(exc)) from exc
 
     def import_items_from_json(self, document: str | Path | dict) -> int:
         """Import report items from a JSON document into the database.
