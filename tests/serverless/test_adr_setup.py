@@ -264,13 +264,20 @@ def _construct_adr_without_install(monkeypatch, tmp_path, **kwargs) -> ADR:
         lambda **_: InstallResolution(install_dir=str(install_root), version=261),
     )
     monkeypatch.setattr(adr_module, "get_compatibility_warning_for_install_version", lambda _: None)
-    # Keep the secret key and directory variables from leaking between tests.
+    # ADR writes these into os.environ. delenv(raising=False) records nothing for an unset
+    # variable, so set it first: monkeypatch then restores the original state (set or unset)
+    # and later tests never see a path to this test's deleted temporary folder.
     for variable in (
         "CEI_NEXUS_SECRET_KEY",
         "CEI_NEXUS_LOCAL_DB_DIR",
         "CEI_NEXUS_LOCAL_MEDIA_DIR",
     ):
-        monkeypatch.delenv(variable, raising=False)
+        monkeypatch.setenv(variable, "")
+        monkeypatch.delenv(variable)
+    # ADR is a singleton: ADR() returns the shared instance and __init__ resets its session
+    # and dataset, which breaks the session-scoped adr_serverless fixture for later tests.
+    # Start from no instance so this test gets its own; monkeypatch restores the shared one.
+    monkeypatch.setattr(ADR, "_instance", None)
     return ADR(**kwargs)
 
 
