@@ -655,15 +655,3 @@ def test_check_template_still_warns_about_unknown_keys():
     logger.warning.assert_called_once_with(
         "There are some extra keys under 'Template_0': ['extra_key']"
     )
-
-
-@pytest.mark.unit
-def test_template_key_constants_keep_deprecated_aliases():
-    """The renamed key constants stay importable under their old names."""
-    from ansys.dynamicreporting.core import constants
-
-    assert constants.JSON_NECESSARY_KEYS == constants.JSON_REQUIRED_KEYS
-    assert constants.JSON_UNNECESSARY_KEYS == constants.JSON_OPTIONAL_KEYS
-    assert constants.JSON_TEMPLATE_KEYS == (
-        constants.JSON_REQUIRED_KEYS + constants.JSON_OPTIONAL_KEYS
-    )

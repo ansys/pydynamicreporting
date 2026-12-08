@@ -79,7 +79,3 @@ JSON_REQUIRED_KEYS = ("name", "report_type", "parent", "children")
 JSON_OPTIONAL_KEYS = ("tags", "params", "sort_selection", "item_filter", "guid")
 # Every key the loader accepts; any other key logs an "extra keys" warning.
 JSON_TEMPLATE_KEYS = JSON_REQUIRED_KEYS + JSON_OPTIONAL_KEYS
-
-# Deprecated aliases kept for backward compatibility; use the names above.
-JSON_NECESSARY_KEYS = JSON_REQUIRED_KEYS
-JSON_UNNECESSARY_KEYS = JSON_OPTIONAL_KEYS
