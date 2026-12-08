@@ -44,7 +44,7 @@ import re
 import bleach
 
 from .compatibility import AUTO_DETECT_INSTALL_VERSIONS, DEFAULT_ANSYS_INSTALL_VERSION
-from .constants import JSON_NECESSARY_KEYS, JSON_TEMPLATE_KEYS, REPORT_TYPES
+from .constants import JSON_REQUIRED_KEYS, JSON_TEMPLATE_KEYS, REPORT_TYPES
 from .exceptions import InvalidAnsysPath
 from .utils.exceptions import TemplateEditorJSONLoadingError
 
@@ -407,11 +407,11 @@ def _check_template(template_id_str, template_attr, logger=None):
                 "Please note that the naming convention is 'Template_{NONE_NEGATIVE_NUMBER}'"
             )
 
-    # Check missing necessary keys
-    for necessary_key in JSON_NECESSARY_KEYS:
-        if necessary_key not in template_attr.keys():
+    # Check missing required keys. The message wording is kept for existing callers.
+    for required_key in JSON_REQUIRED_KEYS:
+        if required_key not in template_attr.keys():
             raise TemplateEditorJSONLoadingError(
-                f"The loaded JSON file is missing a necessary key: '{necessary_key}'\n"
+                f"The loaded JSON file is missing a necessary key: '{required_key}'\n"
                 f"Please check the entries under '{template_id_str}'."
             )
 

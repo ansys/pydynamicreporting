@@ -71,9 +71,15 @@ ANIMATION_EXTENSIONS = ("mp4",)
 SCENE_EXTENSIONS = ("stl", "ply", "csf", "avz", "scdoc", "scdocx", "dsco", "glb", "obj")
 
 JSON_ATTR_KEYS = ("name", "report_type", "tags", "item_filter")
-JSON_NECESSARY_KEYS = ("name", "report_type", "parent", "children")
-# Template.to_dict/to_json write "guid" on every entry (a fresh value on the root, None on
-# children). The loader ignores it, but accepting it lets a saved file load back without an
-# "extra keys" warning.
-JSON_UNNECESSARY_KEYS = ("tags", "params", "sort_selection", "item_filter", "guid")
-JSON_TEMPLATE_KEYS = JSON_NECESSARY_KEYS + JSON_UNNECESSARY_KEYS
+# Keys every template entry in a JSON file must have; a missing one fails the load.
+JSON_REQUIRED_KEYS = ("name", "report_type", "parent", "children")
+# Keys a template entry may have. Template.to_dict/to_json write "guid" on every entry (a
+# fresh value on the root, None on children). The loader ignores it, but accepting it lets
+# a saved file load back without an "extra keys" warning.
+JSON_OPTIONAL_KEYS = ("tags", "params", "sort_selection", "item_filter", "guid")
+# Every key the loader accepts; any other key logs an "extra keys" warning.
+JSON_TEMPLATE_KEYS = JSON_REQUIRED_KEYS + JSON_OPTIONAL_KEYS
+
+# Deprecated aliases kept for backward compatibility; use the names above.
+JSON_NECESSARY_KEYS = JSON_REQUIRED_KEYS
+JSON_UNNECESSARY_KEYS = JSON_OPTIONAL_KEYS
