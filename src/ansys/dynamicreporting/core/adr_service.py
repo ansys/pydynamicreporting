@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -41,6 +41,7 @@ import os
 import shutil
 import tempfile
 import time
+from pathlib import Path
 
 try:
     from IPython.display import IFrame
@@ -756,6 +757,43 @@ class Service:
         """
         a = Item(service=self, obj_name=str(obj_name), source=source)
         return a
+
+    def import_items_from_json(self, document: str | Path | dict) -> int:
+        """Import report items from a JSON document into the connected service.
+
+        .. note::
+
+           **Beta.** The document format and this API may change in a future
+           release.
+
+        Every item is checked and built first, and nothing is sent unless every
+        item is valid. Relative file paths resolve against the folder that holds
+        the JSON file, or against the current working directory for a dict.
+
+        Parameters
+        ----------
+        document : str, pathlib.Path, or dict
+            Path to the JSON document, or the already-decoded document.
+
+        Returns
+        -------
+        int
+            Number of items created.
+
+        Raises
+        ------
+        InvalidPath
+            If the JSON file is missing or can't be read.
+        JSONImportError
+            If the document or any of its items is invalid, or the items can't
+            be saved. The message lists every problem.
+        ConnectionToServiceError
+            If the service is not connected.
+        """
+        if self.serverobj is None:
+            self.logger.error("Error: no connection to any service")
+            raise ConnectionToServiceError
+        return self.serverobj.import_items_from_json(document, logger=self.logger)
 
     def query(
         self, query_type: str = "Item", filter: str | None = "", item_filter: str | None = ""

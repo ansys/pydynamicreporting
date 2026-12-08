@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -177,3 +177,9 @@ class InvalidFieldError(ADRException):
     """Exception raised if a field is not valid."""
 
     detail = "Field is invalid."
+
+
+class JSONImportError(ADRException):
+    """Exception raised if a JSON item import fails."""
+
+    detail = "The JSON import failed"
