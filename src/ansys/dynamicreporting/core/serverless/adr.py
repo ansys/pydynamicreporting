@@ -168,8 +168,7 @@ class ADR:
     InvalidAnsysPath
         If a valid Ansys installation cannot be located.
     InvalidPath
-        If a configured path does not exist and cannot be created, or the
-        database secret key file ``view_report.nexdb`` cannot be read or written.
+        If a configured path is missing, or cannot be created, read, or written.
 
     Examples
     --------
