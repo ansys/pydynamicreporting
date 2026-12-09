@@ -22,10 +22,13 @@
 
 """Unit tests for serverless ADR initialization failures."""
 
+import os
+from pathlib import Path
 import sys
 
 import pytest
 
+from ansys.dynamicreporting.core.exceptions import InvalidPath
 from ansys.dynamicreporting.core.serverless import ADR
 
 
@@ -251,19 +254,8 @@ def test_setup_rolls_back_state_after_dataset_creation_failure(tmp_path, monkeyp
     assert adr._runtime_compat_restore is None
 
 
-def _construct_adr_without_install(monkeypatch, tmp_path, **kwargs) -> ADR:
-    """Build an ADR with directory handling only, stubbing installation discovery."""
-    from ansys.dynamicreporting.core.common_utils import InstallResolution
-    import ansys.dynamicreporting.core.serverless.adr as adr_module
-
-    install_root = tmp_path / "install"
-    install_root.mkdir(exist_ok=True)
-    monkeypatch.setattr(
-        adr_module,
-        "resolve_install_info",
-        lambda **_: InstallResolution(install_dir=str(install_root), version=261),
-    )
-    monkeypatch.setattr(adr_module, "get_compatibility_warning_for_install_version", lambda _: None)
+def _construct_adr(adr_serverless: ADR, monkeypatch: pytest.MonkeyPatch, **kwargs: str) -> ADR:
+    """Build a separate ADR on the session's installation, isolated from adr_serverless."""
     # ADR writes these into os.environ. delenv(raising=False) records nothing for an unset
     # variable, so set it first: monkeypatch then restores the original state (set or unset)
     # and later tests never see a path to this test's deleted temporary folder.
@@ -278,42 +270,48 @@ def _construct_adr_without_install(monkeypatch, tmp_path, **kwargs) -> ADR:
     # and dataset, which breaks the session-scoped adr_serverless fixture for later tests.
     # Start from no instance so this test gets its own; monkeypatch restores the shared one.
     monkeypatch.setattr(ADR, "_instance", None)
-    return ADR(**kwargs)
+    return ADR(ansys_installation=adr_serverless.ansys_installation, **kwargs)
 
 
-@pytest.mark.unit
+@pytest.mark.ado_test
 @pytest.mark.parametrize("precreate", [False, True], ids=["missing", "existing-empty"])
-def test_default_media_directory_is_created(tmp_path, monkeypatch, precreate):
+def test_default_media_directory_is_created(
+    adr_serverless: ADR, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, precreate: bool
+) -> None:
     """A missing or existing-but-empty db_directory gets <db_directory>/media."""
     db_directory = tmp_path / "db"
     if precreate:
         db_directory.mkdir()
 
-    adr = _construct_adr_without_install(monkeypatch, tmp_path, db_directory=str(db_directory))
+    adr = _construct_adr(adr_serverless, monkeypatch, db_directory=str(db_directory))
 
     assert (db_directory / "media").is_dir()
     assert adr.media_directory == str(db_directory / "media")
 
 
-@pytest.mark.unit
-def test_missing_db_directory_gets_viewer_token(tmp_path, monkeypatch):
+@pytest.mark.ado_test
+def test_missing_db_directory_gets_viewer_token(
+    adr_serverless: ADR, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Only a newly created db_directory gets a secret key and viewer token."""
     db_directory = tmp_path / "db"
 
-    _construct_adr_without_install(monkeypatch, tmp_path, db_directory=str(db_directory))
+    _construct_adr(adr_serverless, monkeypatch, db_directory=str(db_directory))
 
     assert (db_directory / "view_report.nexdb").is_file()
 
 
-@pytest.mark.unit
-def test_external_media_directory_is_not_duplicated_in_db_directory(tmp_path, monkeypatch):
+@pytest.mark.ado_test
+def test_external_media_directory_is_not_duplicated_in_db_directory(
+    adr_serverless: ADR, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """With media outside the database, no stray <db_directory>/media is created."""
     db_directory = tmp_path / "db"
     media_directory = tmp_path / "elsewhere" / "media"
 
-    adr = _construct_adr_without_install(
+    adr = _construct_adr(
+        adr_serverless,
         monkeypatch,
-        tmp_path,
         db_directory=str(db_directory),
         media_directory=str(media_directory),
     )
@@ -323,14 +321,16 @@ def test_external_media_directory_is_not_duplicated_in_db_directory(tmp_path, mo
     assert not (db_directory / "media").exists()
 
 
-@pytest.mark.unit
-def test_populated_db_directory_is_not_reinitialized(tmp_path, monkeypatch):
+@pytest.mark.ado_test
+def test_populated_db_directory_is_not_reinitialized(
+    adr_serverless: ADR, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """An existing database directory is used as-is, without a new viewer token."""
     db_directory = tmp_path / "db"
     (db_directory / "media").mkdir(parents=True)
     (db_directory / "db.sqlite3").touch()
 
-    adr = _construct_adr_without_install(monkeypatch, tmp_path, db_directory=str(db_directory))
+    adr = _construct_adr(adr_serverless, monkeypatch, db_directory=str(db_directory))
 
     assert not (db_directory / "view_report.nexdb").exists()
     assert adr.media_directory == str(db_directory / "media")
