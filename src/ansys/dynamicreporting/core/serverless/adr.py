@@ -115,6 +115,11 @@ class ADR:
         Either this or ``databases`` is required unless ``in_memory=True``.
         A missing directory is created. When media falls back to
         ``<db_directory>/media``, that subdirectory is created if needed.
+        The database secret key is stored in ``<db_directory>/view_report.nexdb``,
+        the file the ADR launcher reads. If the file exists, its key is used and
+        replaces any ``CEI_NEXUS_SECRET_KEY`` value. If it is missing, it is
+        created with ``CEI_NEXUS_SECRET_KEY`` when that is set, or with a new
+        random key.
     databases : dict, optional
         Full ``DATABASES`` configuration. If provided, it replaces
         the default SQLite configuration. Must include a ``"default"`` key.
@@ -280,18 +285,9 @@ class ADR:
                     try:
                         self._db_directory = self._check_dir(db_directory)
                     except InvalidPath:
-                        # Directory doesn't exist; create it plus a secret key. Media is
-                        # created below, where its location is known: it may live outside
-                        # the database directory.
+                        # Directory doesn't exist; create it. Media is created below, where
+                        # its location is known: it may live outside the database directory.
                         self._db_directory = self._create_dir(db_directory)
-                        # Create a secret key if not already present.
-                        if "CEI_NEXUS_SECRET_KEY" not in os.environ:
-                            # Make a random string that could be used as a secret key for the database
-                            secret_key = get_random_secret_key()
-                            os.environ["CEI_NEXUS_SECRET_KEY"] = secret_key
-                            # Auto-launch token for the report viewer.
-                            with open(self._db_directory / "view_report.nexdb", "w") as f:
-                                f.write(secret_key)
 
                     os.environ["CEI_NEXUS_LOCAL_DB_DIR"] = str(db_directory)
                 elif "CEI_NEXUS_LOCAL_DB_DIR" in os.environ:
@@ -301,6 +297,8 @@ class ADR:
                         "A database must be specified using either the 'db_directory'"
                         " or the 'databases' option."
                     )
+                # The database secret key lives in view_report.nexdb (see _load_secret_key).
+                self._load_secret_key(self._db_directory)
 
             # Media directory resolution.
             if media_directory is not None:
@@ -436,6 +434,36 @@ class ADR:
             self._logger.error(f"Could not create the directory '{dir_path}': {e}")
             raise InvalidPath(extra_detail=f"{dir_path} could not be created: {e}") from e
         return dir_path
+
+    def _load_secret_key(self, db_directory: Path) -> None:
+        """Set ``CEI_NEXUS_SECRET_KEY`` from the database's ``view_report.nexdb`` file.
+
+        The ADR launcher reads the first line of this file and sets
+        ``CEI_NEXUS_SECRET_KEY`` from it, so serverless ADR does the same and both run
+        the database with one key. A missing file is created with the current
+        ``CEI_NEXUS_SECRET_KEY`` or, if that is not set, a new random key.
+
+        Raises
+        ------
+        InvalidPath
+            If the file cannot be read or written.
+        """
+        key_file = db_directory / "view_report.nexdb"
+        try:
+            if key_file.is_file():
+                with open(key_file, encoding="utf-8") as f:
+                    secret_key = f.readline().strip()
+                # Like the launcher, an empty file leaves the key unchanged.
+                if secret_key:
+                    os.environ["CEI_NEXUS_SECRET_KEY"] = secret_key
+                return
+            secret_key = os.environ.get("CEI_NEXUS_SECRET_KEY") or get_random_secret_key()
+            with open(key_file, "w", encoding="utf-8") as f:
+                f.write(secret_key)
+        except OSError as e:
+            self._logger.error(f"Could not read or write the secret key file '{key_file}': {e}")
+            raise InvalidPath(extra_detail=f"{key_file} could not be read or written: {e}") from e
+        os.environ["CEI_NEXUS_SECRET_KEY"] = secret_key
 
     @staticmethod
     def _migrate_db(db: str) -> None:

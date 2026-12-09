@@ -254,7 +254,12 @@ def test_setup_rolls_back_state_after_dataset_creation_failure(tmp_path, monkeyp
     assert adr._runtime_compat_restore is None
 
 
-def _construct_adr(adr_serverless: ADR, monkeypatch: pytest.MonkeyPatch, **kwargs: str) -> ADR:
+def _construct_adr(
+    adr_serverless: ADR,
+    monkeypatch: pytest.MonkeyPatch,
+    secret_key: str | None = None,
+    **kwargs: str,
+) -> ADR:
     """Build a separate ADR on the session's installation, isolated from adr_serverless."""
     # ADR writes these into os.environ. delenv(raising=False) records nothing for an unset
     # variable, so set it first: monkeypatch then restores the original state (set or unset)
@@ -266,6 +271,8 @@ def _construct_adr(adr_serverless: ADR, monkeypatch: pytest.MonkeyPatch, **kwarg
     ):
         monkeypatch.setenv(variable, "")
         monkeypatch.delenv(variable)
+    if secret_key is not None:
+        monkeypatch.setenv("CEI_NEXUS_SECRET_KEY", secret_key)
     # ADR is a singleton: ADR() returns the shared instance and __init__ resets its session
     # and dataset, which breaks the session-scoped adr_serverless fixture for later tests.
     # Start from no instance so this test gets its own; monkeypatch restores the shared one.
@@ -290,15 +297,20 @@ def test_default_media_directory_is_created(
 
 
 @pytest.mark.ado_test
-def test_missing_db_directory_gets_viewer_token(
-    adr_serverless: ADR, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("precreate", [False, True], ids=["missing", "existing-empty"])
+def test_new_db_directory_gets_secret_key_file(
+    adr_serverless: ADR, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, precreate: bool
 ) -> None:
-    """Only a newly created db_directory gets a secret key and viewer token."""
+    """A db_directory without view_report.nexdb gets one, holding the key ADR uses."""
     db_directory = tmp_path / "db"
+    if precreate:
+        db_directory.mkdir()
 
     _construct_adr(adr_serverless, monkeypatch, db_directory=str(db_directory))
 
-    assert (db_directory / "view_report.nexdb").is_file()
+    secret_key = os.environ["CEI_NEXUS_SECRET_KEY"]
+    assert secret_key
+    assert (db_directory / "view_report.nexdb").read_text(encoding="utf-8") == secret_key
 
 
 @pytest.mark.ado_test
@@ -322,17 +334,25 @@ def test_external_media_directory_is_not_duplicated_in_db_directory(
 
 
 @pytest.mark.ado_test
-def test_populated_db_directory_is_not_reinitialized(
+def test_existing_secret_key_file_is_used(
     adr_serverless: ADR, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An existing database directory is used as-is, without a new viewer token."""
+    """An existing view_report.nexdb is kept and its key replaces CEI_NEXUS_SECRET_KEY."""
     db_directory = tmp_path / "db"
     (db_directory / "media").mkdir(parents=True)
     (db_directory / "db.sqlite3").touch()
+    key_file = db_directory / "view_report.nexdb"
+    key_file.write_text("existing-key\n", encoding="utf-8")
 
-    adr = _construct_adr(adr_serverless, monkeypatch, db_directory=str(db_directory))
+    adr = _construct_adr(
+        adr_serverless,
+        monkeypatch,
+        secret_key="environment-key",
+        db_directory=str(db_directory),
+    )
 
-    assert not (db_directory / "view_report.nexdb").exists()
+    assert os.environ["CEI_NEXUS_SECRET_KEY"] == "existing-key"
+    assert key_file.read_text(encoding="utf-8") == "existing-key\n"
     assert adr.media_directory == str(db_directory / "media")
 
 
