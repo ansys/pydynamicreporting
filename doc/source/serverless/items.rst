@@ -18,7 +18,7 @@ Core Concepts
   - `HTML`: Valid HTML content, validated for proper structure.
   - `Table`: Nested lists or two-dimensional NumPy arrays representing tabular data, with additional metadata like labels and plot settings.
   - `Tree`: Hierarchical data represented as nested dictionaries with keys `key`, `name`, `value`, and optional `children`.
-  - `Image`: Images in PNG, JPG, and enhanced TIFF formats, supporting embedded metadata.
+  - `Image`: Images in PNG, JPG, and TIFF formats. Enhanced TIFFs keep their embedded metadata. All other images are stored as PNG, and an image in a mode that PNG cannot store, such as `F` or `CMYK`, is rejected with an `ADRException`.
   - `Animation`: Video files, typically MP4 format.
   - `Scene`: 3D scene files such as STL, PLY, AVZ, CSF, and related formats.
   - `File`: Generic files linked to your reports.
