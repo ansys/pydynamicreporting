@@ -21,7 +21,9 @@
 # SOFTWARE.
 
 import importlib
+import json
 import os
+import stat
 import sys
 import uuid
 from pathlib import Path
@@ -35,6 +37,7 @@ from ansys.dynamicreporting.core.exceptions import (
     ADRException,
     ImproperlyConfiguredError,
     InvalidPath,
+    JSONImportError,
 )
 from ansys.dynamicreporting.core.serverless import ADR, PDFPageSize
 
@@ -1715,6 +1718,93 @@ def test_load_templates_from_file_no_such_file(adr_serverless):
 
 
 @pytest.mark.ado_test
+@pytest.mark.parametrize(
+    "templates",
+    [
+        {},
+        {
+            "Template_0": {
+                "name": "A",
+                "report_type": "Layout:basic",
+                "parent": "Template_1",
+                "children": [],
+            }
+        },
+    ],
+)
+def test_load_templates_from_file_requires_root(adr_serverless, tmp_path, templates):
+    template_file = tmp_path / "rootless.json"
+    template_file.write_text(json.dumps(templates), encoding="utf-8")
+
+    with pytest.raises(JSONImportError, match="No report or root template"):
+        adr_serverless.load_templates_from_file(template_file)
+
+
+@pytest.mark.ado_test
+def test_load_templates_rejects_an_invalid_file_before_saving(adr_serverless):
+    from ansys.dynamicreporting.core.serverless import Template
+
+    sample_file = Path(__file__).parent.parent / "test_data" / "sample.json"
+    templates = json.loads(sample_file.read_text(encoding="utf-8"))
+    templates["Template_3"]["report_type"] = "Layout:invalid"
+    existing_guids = set(Template.filter().values_list("guid", flat=True))
+
+    with pytest.raises(JSONImportError, match="invalid 'report_type'"):
+        adr_serverless.load_templates(templates)
+
+    assert set(Template.filter().values_list("guid", flat=True)) == existing_guids
+
+
+@pytest.mark.ado_test
+def test_load_templates_rolls_back_child_save_failure(adr_serverless, monkeypatch):
+    from ansys.dynamicreporting.core.serverless import Template
+
+    sample_file = Path(__file__).parent.parent / "test_data" / "sample.json"
+    templates = json.loads(sample_file.read_text(encoding="utf-8"))
+    existing_guids = set(Template.filter().values_list("guid", flat=True))
+    real_save = Template.save
+
+    def fail_child_save(template, *args, **kwargs):
+        if template.name == templates["Template_3"]["name"]:
+            assert existing_guids < set(Template.filter().values_list("guid", flat=True))
+            raise ADRException("Child save failed")
+        return real_save(template, *args, **kwargs)
+
+    monkeypatch.setattr(Template, "save", fail_child_save)
+
+    with pytest.raises(ADRException, match="Child save failed"):
+        adr_serverless.load_templates(templates)
+
+    assert set(Template.filter().values_list("guid", flat=True)) == existing_guids
+
+
+@pytest.mark.ado_test
+@pytest.mark.parametrize(
+    "field, value, error, message",
+    [
+        ("params", [], TypeError, "must be a dictionary"),
+        ("sort_selection", "invalid", ValueError, "not among the acceptable inputs"),
+    ],
+)
+def test_load_templates_rolls_back_invalid_child_field(
+    adr_serverless, field, value, error, message
+):
+    from ansys.dynamicreporting.core.serverless import Template
+
+    sample_file = Path(__file__).parent.parent / "test_data" / "sample.json"
+    templates = json.loads(sample_file.read_text(encoding="utf-8"))
+    # Template_3 is created last, after its ancestors are saved.
+    templates["Template_3"][field] = value
+    existing_guids = set(Template.filter().values_list("guid", flat=True))
+
+    with pytest.raises(JSONImportError, match=message) as exc_info:
+        adr_serverless.load_templates(templates)
+
+    assert isinstance(exc_info.value.__cause__, error)
+    assert set(Template.filter().values_list("guid", flat=True)) == existing_guids
+
+
+@pytest.mark.ado_test
 def test_render_report_as_browser_pdf_success(adr_serverless, monkeypatch):
     from ansys.dynamicreporting.core.serverless import BasicLayout
     from ansys.dynamicreporting.core.serverless.html_exporter import (
@@ -2205,3 +2295,111 @@ def test_export_report_as_browser_pdf_default_filename_reuses_template_lookup(
     assert captured_calls == [{"name": "SingleLookupBrowserPDF"}]
     assert rendered_templates == [template]
     assert (tmp_path / f"{template.guid}.pdf").read_bytes() == b"%PDF-single-lookup"
+
+
+@pytest.mark.ado_test
+@pytest.mark.parametrize("existing", [False, True])
+def test_export_report_as_browser_pdf_prepares_destination(
+    adr_serverless, tmp_path, monkeypatch, existing
+):
+    from ansys.dynamicreporting.core.serverless import BasicLayout
+
+    template = adr_serverless.create_template(
+        BasicLayout, name="PreparedPDFDestination", parent=None
+    )
+    output_path = tmp_path / "new" / "nested" / "report.pdf"
+    if existing:
+        output_path.parent.mkdir(parents=True)
+        output_path.write_bytes(b"Previous PDF contents longer than the replacement")
+
+    def render_pdf(self, template, **kwargs):
+        assert output_path.parent.is_dir()
+        return b"%PDF-prepared"
+
+    monkeypatch.setattr(ADR, "_render_template_as_browser_pdf", render_pdf)
+
+    adr_serverless.export_report_as_browser_pdf(filename=output_path, guid=template.guid)
+
+    assert output_path.read_bytes() == b"%PDF-prepared"
+
+
+@pytest.mark.ado_test
+@pytest.mark.parametrize("destination", ["parent_file", "directory"])
+def test_export_report_as_browser_pdf_destination_error_precedes_rendering(
+    adr_serverless, tmp_path, monkeypatch, destination
+):
+    from ansys.dynamicreporting.core.serverless import BasicLayout
+
+    template = adr_serverless.create_template(
+        BasicLayout, name="InvalidPDFDestination", parent=None
+    )
+    output_path = tmp_path / "blocked"
+    if destination == "parent_file":
+        output_path.write_bytes(b"Not a directory")
+        output_path = output_path / "report.pdf"
+    else:
+        output_path.mkdir()
+
+    def unexpected_render(self, template, **kwargs):
+        pytest.fail("The browser must not render when the PDF destination is invalid")
+
+    monkeypatch.setattr(ADR, "_render_template_as_browser_pdf", unexpected_render)
+
+    with pytest.raises(OSError):
+        adr_serverless.export_report_as_browser_pdf(filename=output_path, guid=template.guid)
+
+
+@pytest.mark.ado_test
+@pytest.mark.parametrize("existing", [False, True])
+def test_export_report_as_browser_pdf_render_failure_preserves_destination(
+    adr_serverless, tmp_path, monkeypatch, existing
+):
+    from ansys.dynamicreporting.core.serverless import BasicLayout
+
+    template = adr_serverless.create_template(BasicLayout, name="FailedPDFDestination", parent=None)
+    output_path = tmp_path / "report.pdf"
+    if existing:
+        output_path.write_bytes(b"Existing PDF contents")
+
+    def render_pdf(self, template, **kwargs):
+        raise ADRException("PDF rendering failed")
+
+    monkeypatch.setattr(ADR, "_render_template_as_browser_pdf", render_pdf)
+
+    with pytest.raises(ADRException, match="PDF rendering failed"):
+        adr_serverless.export_report_as_browser_pdf(filename=output_path, guid=template.guid)
+
+    if existing:
+        assert output_path.read_bytes() == b"Existing PDF contents"
+    else:
+        assert not output_path.exists()
+
+
+@pytest.mark.ado_test
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
+def test_export_report_as_browser_pdf_keeps_file_permissions(
+    adr_serverless: ADR, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ansys.dynamicreporting.core.serverless import BasicLayout, Template
+
+    template = adr_serverless.create_template(BasicLayout, name="PDFFilePermissions", parent=None)
+    output_path = tmp_path / "report.pdf"
+    pdf_stream = b"%PDF-original"
+
+    def render_pdf(self: ADR, template: Template, **kwargs: object) -> bytes:
+        return pdf_stream
+
+    monkeypatch.setattr(ADR, "_render_template_as_browser_pdf", render_pdf)
+    umask = os.umask(0)
+    os.umask(umask)
+
+    adr_serverless.export_report_as_browser_pdf(filename=output_path, guid=template.guid)
+
+    assert stat.S_IMODE(output_path.stat().st_mode) == 0o666 & ~umask
+
+    os.chmod(output_path, 0o640)
+    pdf_stream = b"%PDF-replacement"
+    adr_serverless.export_report_as_browser_pdf(filename=output_path, guid=template.guid)
+
+    assert stat.S_IMODE(output_path.stat().st_mode) == 0o640
+    assert output_path.read_bytes() == b"%PDF-replacement"

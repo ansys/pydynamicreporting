@@ -20,6 +20,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+import json
 from pathlib import Path
 
 import pytest
@@ -33,8 +34,9 @@ import ansys.dynamicreporting.core.common_utils as common_utils_module
 from ansys.dynamicreporting.core.common_utils import (
     get_install_info,
     get_install_version,
+    validate_template_tree,
 )
-from ansys.dynamicreporting.core.exceptions import InvalidAnsysPath
+from ansys.dynamicreporting.core.exceptions import InvalidAnsysPath, JSONImportError
 
 CURRENT_VERSION = int(DEFAULT_ANSYS_VERSION)
 
@@ -655,3 +657,75 @@ def test_check_template_still_warns_about_unknown_keys():
     logger.warning.assert_called_once_with(
         "There are some extra keys under 'Template_0': ['extra_key']"
     )
+
+
+@pytest.mark.ado_test
+@pytest.mark.parametrize(
+    "fault, message",
+    [
+        ("no_root", "root template"),
+        ("extra_root", "exactly one root"),
+        ("orphan", "Orphaned"),
+        ("two_parents", "listed more than once"),
+        ("duplicate_child", "listed more than once"),
+        ("missing_child", "Missing child"),
+        ("missing_children", "children"),
+        ("children_not_list", "must be a list"),
+        ("missing_parent", "Missing parent"),
+        ("parent_mismatch", "does not match"),
+        ("root_cycle", "cycle"),
+        ("detached_cycle", "cycle"),
+        ("label_not_string", "must be a string"),
+        ("entry_not_dict", "must be a dictionary"),
+        ("filter_not_string", "filter must be a string"),
+        ("mapping_not_dict", "Templates must be a dictionary"),
+        ("parent_not_string", "'parent' entry under 'Template_3' must be a string or null"),
+        ("child_not_string", "Each 'children' entry under 'Template_2' must be a string"),
+    ],
+)
+def test_validate_template_tree_rejects_malformed_files(fault: str, message: str) -> None:
+    sample_file = Path(__file__).parent.parent / "test_data" / "sample.json"
+    templates = json.loads(sample_file.read_text(encoding="utf-8"))
+    if fault == "no_root":
+        templates["Template_0"]["parent"] = "Template_3"
+    elif fault == "extra_root":
+        templates["Template_1"]["parent"] = None
+    elif fault == "orphan":
+        templates["Template_0"]["children"].remove("Template_1")
+    elif fault == "two_parents":
+        templates["Template_1"]["children"].append("Template_3")
+    elif fault == "duplicate_child":
+        templates["Template_0"]["children"].append("Template_1")
+    elif fault == "missing_child":
+        del templates["Template_3"]
+    elif fault == "missing_children":
+        del templates["Template_3"]["children"]
+    elif fault == "children_not_list":
+        templates["Template_3"]["children"] = None
+    elif fault == "missing_parent":
+        templates["Template_3"]["parent"] = "Template_99"
+    elif fault == "parent_mismatch":
+        templates["Template_3"]["parent"] = "Template_1"
+    elif fault == "root_cycle":
+        templates["Template_3"]["children"].append("Template_0")
+    elif fault == "detached_cycle":
+        templates["Template_0"]["children"] = []
+        templates["Template_1"]["parent"] = "Template_3"
+        templates["Template_1"]["children"] = ["Template_2"]
+        templates["Template_2"]["parent"] = "Template_1"
+        templates["Template_3"]["children"] = ["Template_1"]
+    elif fault == "label_not_string":
+        templates[0] = templates.pop("Template_3")
+    elif fault == "entry_not_dict":
+        templates["Template_3"] = "not a template"
+    elif fault == "filter_not_string":
+        templates["Template_3"]["item_filter"] = 5
+    elif fault == "mapping_not_dict":
+        templates = [templates]
+    elif fault == "parent_not_string":
+        templates["Template_3"]["parent"] = 5
+    elif fault == "child_not_string":
+        templates["Template_2"]["children"] = [None]
+
+    with pytest.raises(JSONImportError, match=message):
+        validate_template_tree(templates)
