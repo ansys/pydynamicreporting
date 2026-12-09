@@ -399,6 +399,9 @@ def _check_template(
                 f"Please check the entries under '{template_id_str}'."
             )
 
+    if not isinstance(template_attr["name"], str):
+        raise JSONImportError(f"The 'name' entry under '{template_id_str}' must be a string.")
+
     if not isinstance(template_attr["children"], list):
         raise JSONImportError(f"The 'children' entry under '{template_id_str}' must be a list.")
 

@@ -681,6 +681,7 @@ def test_check_template_still_warns_about_unknown_keys():
         ("mapping_not_dict", "Templates must be a dictionary"),
         ("parent_not_string", "'parent' entry under 'Template_3' must be a string or null"),
         ("child_not_string", "Each 'children' entry under 'Template_2' must be a string"),
+        ("name_not_string", "'name' entry under 'Template_3' must be a string"),
     ],
 )
 def test_validate_template_tree_rejects_malformed_files(fault: str, message: str) -> None:
@@ -726,6 +727,8 @@ def test_validate_template_tree_rejects_malformed_files(fault: str, message: str
         templates["Template_3"]["parent"] = 5
     elif fault == "child_not_string":
         templates["Template_2"]["children"] = [None]
+    elif fault == "name_not_string":
+        templates["Template_3"]["name"] = None
 
     with pytest.raises(JSONImportError, match=message):
         validate_template_tree(templates)
