@@ -334,3 +334,16 @@ def test_populated_db_directory_is_not_reinitialized(
 
     assert not (db_directory / "view_report.nexdb").exists()
     assert adr.media_directory == str(db_directory / "media")
+
+
+@pytest.mark.ado_test
+def test_media_directory_that_cannot_be_created_raises_invalid_path(
+    adr_serverless: ADR, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file named media in db_directory raises InvalidPath instead of FileExistsError."""
+    db_directory = tmp_path / "db"
+    db_directory.mkdir()
+    (db_directory / "media").write_text("", encoding="utf-8")
+
+    with pytest.raises(InvalidPath):
+        _construct_adr(adr_serverless, monkeypatch, db_directory=str(db_directory))

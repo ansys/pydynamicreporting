@@ -283,8 +283,7 @@ class ADR:
                         # Directory doesn't exist; create it plus a secret key. Media is
                         # created below, where its location is known: it may live outside
                         # the database directory.
-                        self._db_directory = Path(db_directory)
-                        self._db_directory.mkdir(parents=True, exist_ok=True)
+                        self._db_directory = self._create_dir(db_directory)
                         # Create a secret key if not already present.
                         if "CEI_NEXUS_SECRET_KEY" not in os.environ:
                             # Make a random string that could be used as a secret key for the database
@@ -308,8 +307,7 @@ class ADR:
                 try:
                     self._media_directory = self._check_dir(media_directory)
                 except InvalidPath:
-                    self._media_directory = Path(media_directory)
-                    self._media_directory.mkdir(parents=True, exist_ok=True)
+                    self._media_directory = self._create_dir(media_directory)
 
                 os.environ["CEI_NEXUS_LOCAL_MEDIA_DIR"] = str(self._media_directory.parent)
             # CEI_NEXUS_LOCAL_MEDIA_DIR points to the parent of "media".
@@ -320,8 +318,10 @@ class ADR:
             elif self._db_directory is not None:  # fallback to the DB directory
                 # Create it like an explicit media_directory, so an existing but empty
                 # database directory (for example, made with mkdir first) also works.
-                self._media_directory = self._db_directory / "media"
-                self._media_directory.mkdir(exist_ok=True)
+                try:
+                    self._media_directory = self._check_dir(self._db_directory / "media")
+                except InvalidPath:
+                    self._media_directory = self._create_dir(self._db_directory / "media")
             else:
                 raise ImproperlyConfiguredError(
                     "A media directory must be specified using either the 'media_directory'"
@@ -333,8 +333,7 @@ class ADR:
                 try:
                     self._static_directory = self._check_dir(static_directory)
                 except InvalidPath:
-                    self._static_directory = Path(static_directory)
-                    self._static_directory.mkdir(parents=True, exist_ok=True)
+                    self._static_directory = self._create_dir(static_directory)
 
                 os.environ["CEI_NEXUS_LOCAL_STATIC_DIR"] = str(static_directory)
             elif "CEI_NEXUS_LOCAL_STATIC_DIR" in os.environ:
@@ -419,6 +418,23 @@ class ADR:
         dir_path = Path(dir_) if not isinstance(dir_, Path) else dir_
         if not dir_path.exists() or not dir_path.is_dir():
             raise InvalidPath(extra_detail=dir_)
+        return dir_path
+
+    def _create_dir(self, dir_: str | os.PathLike[str]) -> Path:
+        """Create *dir_* and any missing parents, returning it as a Path.
+
+        Raises
+        ------
+        InvalidPath
+            If the directory cannot be created, for example because a file has the
+            same name or the parent directory is read-only.
+        """
+        dir_path = Path(dir_)
+        try:
+            dir_path.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            self._logger.error(f"Could not create the directory '{dir_path}': {e}")
+            raise InvalidPath(extra_detail=f"{dir_path} could not be created: {e}") from e
         return dir_path
 
     @staticmethod
