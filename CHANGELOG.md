@@ -39,6 +39,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Serverless browser-PDF export creates missing parent folders and raises
   `IsADirectoryError` before rendering when `filename` is a folder. An existing PDF
   is replaced only by a complete new one.
+- Serverless `ADR` keeps the database secret key in
+  `<db_directory>/view_report.nexdb`, the file the ADR launcher reads. An existing
+  file's key is used and replaces any `CEI_NEXUS_SECRET_KEY` value; a missing file
+  is created with `CEI_NEXUS_SECRET_KEY` or a new random key. Before, the file was
+  written only for a new `db_directory` and never read. Opening an existing
+  database folder that has no `view_report.nexdb` creates one with a new key,
+  which signs out existing browser sessions for that database.
+- Serverless `ADR` raises `InvalidPath` when it cannot create the database, media
+  or static directory, for example because a file has the same name. Before, it
+  raised `FileExistsError` or another `OSError`.
+- Template imports raise `JSONImportError` when a template `name` is not a string.
 
 ### Deprecated
 
@@ -89,6 +100,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   stored from its first page instead of a later one.
 - Serverless browser-PDF export keeps normal file permissions on Linux: a new PDF
   gets the default permissions and a replaced PDF keeps its own.
+- Loading a template file written by `Template.to_json` no longer logs an
+  "extra keys" warning for the `guid` key it contains.
+- Serverless `ADR(db_directory=...)` works with an existing empty directory. It
+  creates `<db_directory>/media` when media falls back to it, instead of raising
+  `InvalidPath`, and no longer creates an unused `<db_directory>/media` when media
+  is configured elsewhere.
 
 ## [1.0.0rc4] - 2026-11-02
 
