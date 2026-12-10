@@ -39,22 +39,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Serverless browser-PDF export creates missing parent folders and raises
   `IsADirectoryError` before rendering when `filename` is a folder. An existing PDF
   is replaced only by a complete new one.
-- Serverless `ADR` keeps the database secret key in
-  `<db_directory>/view_report.nexdb`, the file the ADR launcher reads. An existing
-  file's key is used and replaces any `CEI_NEXUS_SECRET_KEY` value; a missing file
-  is created with `CEI_NEXUS_SECRET_KEY` or a new random key. Before, the file was
-  written only for a new `db_directory` and never read. Opening an existing
-  database folder that has no `view_report.nexdb` creates one with a new key,
-  which signs out existing browser sessions for that database.
+- Serverless `ADR` sets `CEI_NEXUS_SECRET_KEY` to a random key for the process when
+  the variable is not set or is empty, for every setup (`db_directory`, `databases`
+  and `in_memory`). Before, a new `db_directory` got a random key and every other
+  setup used the built-in key that all ADR installations share. The key is not saved,
+  so every process gets a different one. Web applications that embed serverless `ADR`
+  must set `CEI_NEXUS_SECRET_KEY` themselves: otherwise restarting signs users out,
+  and sessions and CSRF tokens fail between worker processes.
 - Serverless `ADR` raises `InvalidPath` when it cannot create the database, media
-  or static directory, for example because a file has the same name. Before, it
-  raised `FileExistsError` or another `OSError`.
+  or static directory, for example because a file has the same name. Before,
+  creating the database, `media_directory` or `static_directory` folder raised
+  `FileExistsError` or another `OSError`.
 - Template imports raise `JSONImportError` when a template `name` is not a string.
 
 ### Deprecated
 
 - `ansys.dynamicreporting.core.utils.exceptions.TemplateEditorJSONLoadingError`.
   Importing it returns `JSONImportError` and emits a `DeprecationWarning`.
+- `<db_directory>/view_report.nexdb` in serverless mode. Serverless `ADR` no longer
+  reads or writes it, and leaves existing files in place. Service mode still writes
+  it for new databases, and the ADR launcher still reads it.
 
 ### Fixed
 

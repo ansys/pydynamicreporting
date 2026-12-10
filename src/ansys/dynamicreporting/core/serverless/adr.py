@@ -115,11 +115,6 @@ class ADR:
         Either this or ``databases`` is required unless ``in_memory=True``.
         A missing directory is created. When media falls back to
         ``<db_directory>/media``, that subdirectory is created if needed.
-        The database secret key is stored in ``<db_directory>/view_report.nexdb``,
-        the file the ADR launcher reads. If the file exists, its key is used and
-        replaces any ``CEI_NEXUS_SECRET_KEY`` value. If it is missing, it is
-        created with ``CEI_NEXUS_SECRET_KEY`` when that is set, or with a new
-        random key.
     databases : dict, optional
         Full ``DATABASES`` configuration. If provided, it replaces
         the default SQLite configuration. Must include a ``"default"`` key.
@@ -168,8 +163,16 @@ class ADR:
     InvalidAnsysPath
         If a valid Ansys installation cannot be located.
     InvalidPath
-        If a configured path does not exist and cannot be created, or the
-        database secret key file ``view_report.nexdb`` cannot be read or written.
+        If a configured path is missing or cannot be created.
+
+    Notes
+    -----
+    If ``CEI_NEXUS_SECRET_KEY`` is not set or is empty, ADR sets it to a random
+    key for the process. ADR uses this key to sign sessions, CSRF tokens and
+    share links. Web applications that embed ADR must set
+    ``CEI_NEXUS_SECRET_KEY`` themselves, so that every worker process and
+    restart uses the same key. ADR does not read or write
+    ``<db_directory>/view_report.nexdb``.
 
     Examples
     --------
@@ -263,6 +266,13 @@ class ADR:
             opts = {}
         os.environ.update(opts)
 
+        # Django signs sessions, CSRF tokens and share links with this key. Without it,
+        # ADR's settings fall back to a built-in key that every installation shares, so
+        # this process gets a random one. Web deployments must set CEI_NEXUS_SECRET_KEY,
+        # so that all workers and restarts use the same key.
+        if not os.environ.get("CEI_NEXUS_SECRET_KEY"):
+            os.environ["CEI_NEXUS_SECRET_KEY"] = get_random_secret_key()
+
         # Configure database and media/static directories.
         if self._in_memory:
             # In-memory SQLite database configuration.
@@ -298,8 +308,6 @@ class ADR:
                         "A database must be specified using either the 'db_directory'"
                         " or the 'databases' option."
                     )
-                # The database secret key lives in view_report.nexdb (see _load_secret_key).
-                self._load_secret_key(self._db_directory)
 
             # Media directory resolution.
             if media_directory is not None:
@@ -435,36 +443,6 @@ class ADR:
             self._logger.error(f"Could not create the directory '{dir_path}': {e}")
             raise InvalidPath(extra_detail=f"{dir_path} could not be created: {e}") from e
         return dir_path
-
-    def _load_secret_key(self, db_directory: Path) -> None:
-        """Set ``CEI_NEXUS_SECRET_KEY`` from the database's ``view_report.nexdb`` file.
-
-        The ADR launcher reads the first line of this file and sets
-        ``CEI_NEXUS_SECRET_KEY`` from it, so serverless ADR does the same and both run
-        the database with one key. A missing file is created with the current
-        ``CEI_NEXUS_SECRET_KEY`` or, if that is not set, a new random key.
-
-        Raises
-        ------
-        InvalidPath
-            If the file cannot be read or written.
-        """
-        key_file = db_directory / "view_report.nexdb"
-        try:
-            if key_file.is_file():
-                with open(key_file, encoding="utf-8") as f:
-                    secret_key = f.readline().strip()
-                # Like the launcher, an empty file leaves the key unchanged.
-                if secret_key:
-                    os.environ["CEI_NEXUS_SECRET_KEY"] = secret_key
-                return
-            secret_key = os.environ.get("CEI_NEXUS_SECRET_KEY") or get_random_secret_key()
-            with open(key_file, "w", encoding="utf-8") as f:
-                f.write(secret_key)
-        except OSError as e:
-            self._logger.error(f"Could not read or write the secret key file '{key_file}': {e}")
-            raise InvalidPath(extra_detail=f"{key_file} could not be read or written: {e}") from e
-        os.environ["CEI_NEXUS_SECRET_KEY"] = secret_key
 
     @staticmethod
     def _migrate_db(db: str) -> None:

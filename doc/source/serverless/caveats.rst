@@ -248,6 +248,19 @@ Guidelines
 - Keep child scripts small: set directories, call ``setup()``, do the work, exit.
 - On Windows, ensure subprocess entry points are guarded with ``if __name__ == "__main__":``.
 
+Secret key in web applications
+------------------------------
+
+If ``CEI_NEXUS_SECRET_KEY`` is not set, Serverless ADR uses a random secret key that
+is different in every process. Web applications that embed Serverless ADR must set
+``CEI_NEXUS_SECRET_KEY`` to the same value in every worker process. Otherwise,
+restarting the application signs users out, and sessions and CSRF tokens fail when
+requests reach a different worker.
+
+.. code-block:: bash
+
+    export CEI_NEXUS_SECRET_KEY="a-long-random-secret"
+
 Serverless ADR Usage Within Django Apps
 ---------------------------------------
 

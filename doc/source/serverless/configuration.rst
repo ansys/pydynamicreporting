@@ -28,8 +28,6 @@ The primary configuration options for the ``ADR`` class constructor are:
 
 - ``db_directory`` (str, optional):
   Directory path for the SQLite database files. If omitted, must provide ``databases`` config or environment variable.
-  The database secret key is kept in ``view_report.nexdb`` in this directory: an existing file's key is used,
-  and a missing file is created with ``CEI_NEXUS_SECRET_KEY`` or a new random key.
 
 - ``databases`` (dict, optional):
   Dictionary specifying multiple database configurations (e.g., for PostgreSQL or multi-DB setups).
@@ -130,7 +128,10 @@ Security Variables
 ------------------
 
 - **CEI_NEXUS_SECRET_KEY**
-  Django secret key used internally. If not provided, a built-in default key is used (not recommended for production).
+  Secret key used to sign sessions, CSRF tokens and share links. If it is not set or is empty,
+  serverless ADR sets a random key for the process. Web applications that embed serverless ADR
+  must set it, so that every worker process and restart uses the same key. Serverless ADR does
+  not read or write ``view_report.nexdb``.
 
 Advanced / Optional Variables
 -----------------------------
@@ -158,7 +159,8 @@ Usage Notes
 
 - Constructor parameters take precedence over environment variables. If both are set, constructor values will be used.
 
-- Always set secure secret keys in production environments to protect sensitive data. If you do not set a key, a default will be used.
+- Always set a secure secret key in production environments. If you do not set one, serverless ADR
+  uses a random key that changes with every process.
 
 Example: Setting environment variables in Linux shell:
 
