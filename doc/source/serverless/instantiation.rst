@@ -119,7 +119,7 @@ Supported for backward compatibility but not recommended for new projects.
     opts = {
         "CEI_NEXUS_DEBUG": "0",
         "CEI_NEXUS_SECRET_KEY": "your_secret_key",
-        "CEI_NEXUS_LOCAL_DB_DIR": r"C:\cygwin64\home\vrajendr\ogdocex",
+        "CEI_NEXUS_LOCAL_DB_DIR": r"C:\ADR\db",
     }
 
     install_loc = r"C:\Program Files\ANSYS Inc\v261"
