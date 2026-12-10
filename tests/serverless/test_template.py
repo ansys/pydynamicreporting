@@ -34,6 +34,7 @@ from ansys.dynamicreporting.core.exceptions import (
     TemplateDoesNotExist,
     TemplateReorderOutOfBounds,
 )
+from ansys.dynamicreporting.core.serverless import ADR
 
 
 @pytest.mark.ado_test
@@ -1585,7 +1586,7 @@ def test_to_json(adr_serverless):
 
 @pytest.mark.ado_test
 def test_to_json_file_loads_without_extra_key_warnings(
-    adr_serverless, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    adr_serverless: ADR, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A file written by to_json loads back without an "extra keys" warning."""
     from ansys.dynamicreporting.core.serverless import BasicLayout

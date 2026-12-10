@@ -20,7 +20,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Unit tests for serverless ADR initialization failures."""
+"""Tests for serverless ADR initialization: directories, secret key, and setup failures."""
 
 import os
 from pathlib import Path
@@ -258,7 +258,7 @@ def _construct_adr(
     adr_serverless: ADR,
     monkeypatch: pytest.MonkeyPatch,
     secret_key: str | None = None,
-    **kwargs: str,
+    **kwargs: str | bool,
 ) -> ADR:
     """Build a separate ADR on the session's installation, isolated from adr_serverless."""
     # ADR writes these into os.environ. delenv(raising=False) records nothing for an unset
@@ -297,20 +297,23 @@ def test_default_media_directory_is_created(
 
 
 @pytest.mark.ado_test
-@pytest.mark.parametrize("precreate", [False, True], ids=["missing", "existing-empty"])
-def test_new_db_directory_gets_secret_key_file(
-    adr_serverless: ADR, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, precreate: bool
+@pytest.mark.parametrize("secret_key", [None, ""], ids=["unset", "empty"])
+@pytest.mark.parametrize("in_memory", [False, True], ids=["db_directory", "in_memory"])
+def test_missing_secret_key_gets_a_random_key(
+    adr_serverless: ADR,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    secret_key: str | None,
+    in_memory: bool,
 ) -> None:
-    """A db_directory without view_report.nexdb gets one, holding the key ADR uses."""
+    """Without CEI_NEXUS_SECRET_KEY, every serverless ADR gets a random key and writes no file."""
     db_directory = tmp_path / "db"
-    if precreate:
-        db_directory.mkdir()
+    setup = {"in_memory": True} if in_memory else {"db_directory": str(db_directory)}
 
-    _construct_adr(adr_serverless, monkeypatch, db_directory=str(db_directory))
+    _construct_adr(adr_serverless, monkeypatch, secret_key=secret_key, **setup)
 
-    secret_key = os.environ["CEI_NEXUS_SECRET_KEY"]
-    assert secret_key
-    assert (db_directory / "view_report.nexdb").read_text(encoding="utf-8") == secret_key
+    assert os.environ["CEI_NEXUS_SECRET_KEY"]
+    assert not (db_directory / "view_report.nexdb").exists()
 
 
 @pytest.mark.ado_test
@@ -334,26 +337,21 @@ def test_external_media_directory_is_not_duplicated_in_db_directory(
 
 
 @pytest.mark.ado_test
-def test_existing_secret_key_file_is_used(
+def test_existing_secret_key_is_kept_and_key_file_is_ignored(
     adr_serverless: ADR, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An existing view_report.nexdb is kept and its key replaces CEI_NEXUS_SECRET_KEY."""
+    """A set CEI_NEXUS_SECRET_KEY is kept, and an existing view_report.nexdb is left alone."""
     db_directory = tmp_path / "db"
-    (db_directory / "media").mkdir(parents=True)
-    (db_directory / "db.sqlite3").touch()
+    db_directory.mkdir()
     key_file = db_directory / "view_report.nexdb"
-    key_file.write_text("existing-key\n", encoding="utf-8")
+    key_file.write_text("file-key\n", encoding="utf-8")
 
-    adr = _construct_adr(
-        adr_serverless,
-        monkeypatch,
-        secret_key="environment-key",
-        db_directory=str(db_directory),
+    _construct_adr(
+        adr_serverless, monkeypatch, secret_key="environment-key", db_directory=str(db_directory)
     )
 
-    assert os.environ["CEI_NEXUS_SECRET_KEY"] == "existing-key"
-    assert key_file.read_text(encoding="utf-8") == "existing-key\n"
-    assert adr.media_directory == str(db_directory / "media")
+    assert os.environ["CEI_NEXUS_SECRET_KEY"] == "environment-key"
+    assert key_file.read_text(encoding="utf-8") == "file-key\n"
 
 
 @pytest.mark.ado_test
