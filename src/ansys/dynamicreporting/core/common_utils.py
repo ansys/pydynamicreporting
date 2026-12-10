@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING
 import bleach
 
 from .compatibility import AUTO_DETECT_INSTALL_VERSIONS, DEFAULT_ANSYS_INSTALL_VERSION
-from .constants import JSON_NECESSARY_KEYS, JSON_TEMPLATE_KEYS, REPORT_TYPES
+from .constants import JSON_REQUIRED_KEYS, JSON_TEMPLATE_KEYS, REPORT_TYPES
 from .exceptions import InvalidAnsysPath, JSONImportError
 
 if TYPE_CHECKING:
@@ -391,13 +391,16 @@ def _check_template(
     if not isinstance(template_id_str, str):
         raise JSONImportError(f"The template label {template_id_str!r} must be a string.")
 
-    # Check missing necessary keys
-    for necessary_key in JSON_NECESSARY_KEYS:
-        if necessary_key not in template_attr:
+    # Check missing required keys. The message wording is kept for existing callers.
+    for required_key in JSON_REQUIRED_KEYS:
+        if required_key not in template_attr:
             raise JSONImportError(
-                f"The loaded JSON file is missing a necessary key: '{necessary_key}'\n"
+                f"The loaded JSON file is missing a necessary key: '{required_key}'\n"
                 f"Please check the entries under '{template_id_str}'."
             )
+
+    if not isinstance(template_attr["name"], str):
+        raise JSONImportError(f"The 'name' entry under '{template_id_str}' must be a string.")
 
     if not isinstance(template_attr["children"], list):
         raise JSONImportError(f"The 'children' entry under '{template_id_str}' must be a list.")

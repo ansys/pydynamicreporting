@@ -33,7 +33,6 @@ from ansys.dynamicreporting.core.compatibility import (
 import ansys.dynamicreporting.core.common_utils as common_utils_module
 from ansys.dynamicreporting.core.common_utils import (
     get_install_info,
-    get_install_version,
     validate_template_tree,
 )
 from ansys.dynamicreporting.core.exceptions import InvalidAnsysPath, JSONImportError
@@ -631,6 +630,7 @@ def test_get_install_info_with_ceidev(monkeypatch, tmp_path):
         ("mapping_not_dict", "Templates must be a dictionary"),
         ("parent_not_string", "'parent' entry under 'Template_3' must be a string or null"),
         ("child_not_string", "Each 'children' entry under 'Template_2' must be a string"),
+        ("name_not_string", "'name' entry under 'Template_3' must be a string"),
     ],
 )
 def test_validate_template_tree_rejects_malformed_files(fault: str, message: str) -> None:
@@ -676,6 +676,8 @@ def test_validate_template_tree_rejects_malformed_files(fault: str, message: str
         templates["Template_3"]["parent"] = 5
     elif fault == "child_not_string":
         templates["Template_2"]["children"] = [None]
+    elif fault == "name_not_string":
+        templates["Template_3"]["name"] = None
 
     with pytest.raises(JSONImportError, match=message):
         validate_template_tree(templates)

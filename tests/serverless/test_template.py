@@ -21,6 +21,8 @@
 # SOFTWARE.
 
 import json
+import logging
+from pathlib import Path
 import sys
 import types
 from uuid import uuid4
@@ -1579,6 +1581,24 @@ def test_to_json(adr_serverless):
         and data["Template_3"]["children"] == []
         and data["Template_3"]["name"] == "D"
     )
+
+
+@pytest.mark.ado_test
+def test_to_json_file_loads_without_extra_key_warnings(
+    adr_serverless, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A file written by to_json loads back without an "extra keys" warning."""
+    from ansys.dynamicreporting.core.serverless import BasicLayout
+
+    root = adr_serverless.create_template(BasicLayout, name="round_trip_root", parent=None)
+    adr_serverless.create_template(BasicLayout, name="round_trip_child", parent=root)
+    file_path = tmp_path / "round_trip.json"
+    root.to_json(str(file_path))
+
+    with caplog.at_level(logging.WARNING, logger="ansys.dynamicreporting.core"):
+        adr_serverless.load_templates_from_file(file_path)
+
+    assert "extra keys" not in caplog.text
 
 
 @pytest.mark.ado_test

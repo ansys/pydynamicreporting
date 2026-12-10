@@ -28,6 +28,8 @@ The primary configuration options for the ``ADR`` class constructor are:
 
 - ``db_directory`` (str, optional):
   Directory path for the SQLite database files. If omitted, must provide ``databases`` config or environment variable.
+  The database secret key is kept in ``view_report.nexdb`` in this directory: an existing file's key is used,
+  and a missing file is created with ``CEI_NEXUS_SECRET_KEY`` or a new random key.
 
 - ``databases`` (dict, optional):
   Dictionary specifying multiple database configurations (e.g., for PostgreSQL or multi-DB setups).
