@@ -1475,8 +1475,9 @@ class ADR:
 
         Raises
         ------
-        ADRException
-            If no root (parent-less) template can be found in the mapping.
+        JSONImportError
+            If the mapping is not a valid template tree, or creating or saving a template
+            fails. The original error is chained as ``__cause__``.
         """
         warn_deprecated(
             "'ADR.load_templates'",

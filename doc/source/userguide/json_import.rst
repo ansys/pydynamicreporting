@@ -387,20 +387,17 @@ Importing again
 ---------------
 
 Each import creates new objects. Importing the same document twice creates
-every item twice and a second copy of the report. For the name of the copy,
-see `Differences between modes`_.
+every item twice and a second report with the same name.
 
 Differences between modes
 -------------------------
 
 For templates:
 
-- In service mode, if the service already has a report with the imported
-  report's name, the import renames the imported report, for example to
-  ``Thermal Report (2)``, and logs a warning. A document that you pass as a
-  dictionary isn't changed. Serverless and low-level mode keep the name, so
-  the database can then hold two reports with the same name.
-- To export, service mode finds the report by name. Serverless mode finds it by
+- In every mode, the imported report keeps the name from the document, so the
+  service or database can then hold two reports with the same name.
+- To export, service mode finds the report by name; if several reports have
+  that name, it uses the first one found. Serverless mode finds it by
   template fields, such as ``name="Thermal Report"`` or ``guid=...``, like
   :meth:`ADR.get_report <ansys.dynamicreporting.core.serverless.adr.ADR.get_report>`.
   If the fields match more than one report, it raises ``ADRException``, so use

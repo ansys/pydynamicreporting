@@ -95,10 +95,9 @@ new_report.export_templates_to_json("modified_report.json")
 #
 # .. note::
 #
-#    If the name of the imported report conflicts with an existing name in the service,
-#    as it does here, Ansys Dynamic Reporting automatically renames the imported report
-#    and logs a warning. In this case, the report is renamed to
-#    "Solution Analysis from Multiphysics simulation (2)".
+#    The imported report keeps the name from the file, even if the service already has a
+#    report with that name. In this case, the service then lists two reports named
+#    "Solution Analysis from Multiphysics simulation".
 
 count = adr_service.import_templates_from_json("modified_report.json")
 print(f"Imported {count} templates")
