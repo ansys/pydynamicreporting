@@ -47,9 +47,6 @@ from ansys.dynamicreporting.core.serverless import (
     Template,
     TOCLayout,
 )
-from ansys.dynamicreporting.core.utils.exceptions import (
-    TemplateEditorJSONLoadingError as LoadingError,
-)
 
 SAMPLE_OLD_FORMAT = Path(__file__).parents[1] / "test_data" / "sample.json"
 """A template tree in the deprecated ``Template_N``-keyed format."""
@@ -315,18 +312,17 @@ def test_each_import_reads_only_its_own_section(adr_serverless):
 @pytest.mark.parametrize(
     ("index", "change", "message", "cause"),
     [
-        (0, {"item_filter": "A|i_tags|cont"}, "item_filter convention", LoadingError),
-        (0, {"id": "Root"}, "invalid template name: 'Root'", LoadingError),
+        (0, {"item_filter": "A|i_tags|cont"}, "item_filter convention", None),
         (
             0,
             {"report_type": "Layout:bad"},
             "invalid 'report_type' value: 'Layout:bad'",
-            LoadingError,
+            None,
         ),
-        (1, {"item_filter": "X|i_tags|cont|a"}, "under 'Template_1'", LoadingError),
+        (1, {"item_filter": "X|i_tags|cont|a"}, "under 'Template_1'", None),
         (0, {"sort_selection": "middle"}, "sort selection not among the acceptable", ValueError),
     ],
-    ids=["item-filter", "id-name", "report-type", "child-item-filter", "sort-selection"],
+    ids=["item-filter", "report-type", "child-item-filter", "sort-selection"],
 )
 def test_import_reports_an_invalid_template_as_a_json_import_error(
     adr_serverless, index, change, message, cause
@@ -337,19 +333,18 @@ def test_import_reports_an_invalid_template_as_a_json_import_error(
     with pytest.raises(JSONImportError, match=re.escape(message)) as excinfo:
         adr_serverless.import_templates_from_json(document)
 
-    # Whatever the loader raises is reported as a JSONImportError, with the original as the cause.
-    assert type(excinfo.value.__cause__) is cause
+    # The tree check raises JSONImportError itself; a template setter's error is the cause.
+    actual_cause = excinfo.value.__cause__
+    assert (None if actual_cause is None else type(actual_cause)) is cause
 
 
 @pytest.mark.ado_test
-def test_import_wraps_loader_errors(adr_serverless):
+def test_import_without_a_root_raises_json_import_error(adr_serverless):
     document = _document(_unique("json-import-no-root"))
     document["templates"][0]["parent"] = "Template_2"
 
-    with pytest.raises(JSONImportError, match="No report or root template found") as excinfo:
+    with pytest.raises(JSONImportError, match="No report or root template found"):
         adr_serverless.import_templates_from_json(document)
-
-    assert type(excinfo.value.__cause__) is ADRException
 
 
 @pytest.mark.ado_test

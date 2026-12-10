@@ -83,3 +83,4 @@ local_docs/
 *.code-workspace
 /.codex
 .python-version
+tests/serverless/test_data/**/view_report.nexdb

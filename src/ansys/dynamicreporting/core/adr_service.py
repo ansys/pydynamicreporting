@@ -51,7 +51,6 @@ except ImportError:  # pragma: no cover
 import warnings
 import webbrowser
 
-from ansys.dynamicreporting.core.utils import exceptions as adr_utils_exceptions
 from ansys.dynamicreporting.core.utils import report_objects, report_remote_server, report_utils
 
 from .adr_item import Item
@@ -955,6 +954,7 @@ class Service:
         report_name : str
             Name of the report in the database. The name must be for a top-level report, not a name
             of a subsection within a report.
+            If several top-level reports have this name, the first one found is returned.
 
         Returns
         -------
@@ -1054,8 +1054,8 @@ class Service:
         document must describe a single report tree. Items in the same document
         are ignored; import them with :meth:`import_items_from_json`.
 
-        If a report on the service already has the imported report's name, the
-        imported report is renamed and a warning is logged.
+        The imported report keeps its name, even if the service already has a
+        report with that name.
 
         Parameters
         ----------
@@ -1162,6 +1162,8 @@ class Service:
         """
         Load templates given a JSON-formatted file.
         There will be some interactive inputs if required.
+        The root template keeps the name it has in the file, even if a report with that
+        name already exists.
 
         .. deprecated:: 1.1.0
             Use :meth:`import_templates_from_json`, which reads the versioned JSON
@@ -1176,6 +1178,12 @@ class Service:
         Returns
         -------
             None.
+
+        Raises
+        ------
+        JSONImportError
+            If the file is not valid JSON or does not hold a valid template tree, or
+            creating or uploading a template fails. The error is also logged.
 
         Examples
         --------
@@ -1196,88 +1204,38 @@ class Service:
         try:
             with open(json_file_path, encoding="utf-8") as file:
                 templates_json = json.load(file)
-        except json.JSONDecodeError as je:
+        except ValueError as exc:
             self.logger.error(
                 "The loaded JSON file does not have a correct JSON format!\n"
-                f"Please check your JSON file path.\nError details: {je}"
+                f"Please check your JSON file path.\nError details: {exc}"
             )
-            return
+            raise JSONImportError(
+                extra_detail=f"{json_file_path} is not valid JSON: {exc}"
+            ) from exc
 
         try:
             self._load_templates(templates_json)
-        except adr_utils_exceptions.TemplateEditorJSONLoadingError as e:
+        except JSONImportError as e:
             self.logger.error(
                 "The loaded JSON file does not conform to the schema!\nPlease check your JSON file.\n"
                 f"Error details: {e}"
             )
+            raise
 
     def _load_templates(self, templates_json: dict) -> None:
-        """Load a template tree, renaming its root if a report already has its name.
+        """Load a template tree into the connected service.
 
-        If a template is invalid, the templates loaded so far are removed and the
-        error is raised again.
+        The root keeps its name, even if a report already has it. The low-level
+        loader checks the whole tree first and removes what it uploaded if the
+        upload fails.
 
         Parameters
         ----------
         templates_json : dict
             Each template's ``id`` mapped to its other keys.
         """
-        # Address root name conflict
-        # 1. Find the root. A tree without a single clear root is left to the
-        # loader below, which reports it.
-        root_attr = None
-        for template_attr in templates_json.values():
-            if (
-                isinstance(template_attr, dict)
-                and "parent" in template_attr
-                and template_attr["parent"] is None
-            ):
-                loaded_root_name = template_attr.get("name")
-                root_attr = template_attr
-                break
-
-        # 2. Compare with the existing root template(s)
-        templates = self.serverobj.get_objects(objtype=report_objects.TemplateREST)
-        existing_root_names = set()
-        for template in templates:
-            if template.master:
-                existing_root_names.add(template.name)
-
-        if root_attr is not None and loaded_root_name in existing_root_names:
-            # The first free "name (n)", so the cleanup below never matches an existing report.
-            copy_number = 2
-            while f"{loaded_root_name} ({copy_number})" in existing_root_names:
-                copy_number += 1
-            renamed_root_name = f"{loaded_root_name} ({copy_number})"
-            self.logger.warning(
-                "The root name in the JSON conflicts with one of the existing templates': "
-                f"'{loaded_root_name}'. In order to proceed, it is automatically renamed to: '{renamed_root_name}'"
-            )
-            root_attr["name"] = renamed_root_name
-
-        try:
-            # The private loader: the public one is deprecated.
-            self.serverobj._load_templates(templates_json, self.logger)
-        except Exception:
-            # An invalid template can fail with several exception types after the root
-            # was put. Clean up the root by its name after any rename above, which no
-            # existing report has, so an existing report is never removed.
-            if root_attr is not None:
-                try:
-                    created = [
-                        template
-                        for template in self.serverobj.get_objects(
-                            objtype=report_objects.TemplateREST
-                        )
-                        if template.master and template.name == root_attr.get("name")
-                    ]
-                except Exception as exc:
-                    # Never let a cleanup error hide the error that caused the cleanup.
-                    self.logger.warning("Could not remove the partial report: %s", exc)
-                else:
-                    # Logs, and doesn't raise, if a template can't be removed.
-                    self.serverobj._remove_imported(created, self.logger)
-            raise
+        # The private loader: the public one is deprecated.
+        self.serverobj._load_templates(templates_json, self.logger)
 
     def __checkport__(self):
         """

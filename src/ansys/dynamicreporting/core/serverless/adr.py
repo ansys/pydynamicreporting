@@ -61,7 +61,7 @@ from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management import call_command
 from django.core.management.utils import get_random_secret_key
-from django.db import DatabaseError, connections
+from django.db import DatabaseError, connections, transaction
 from django.http import HttpRequest
 
 from .base import ObjectSet
@@ -70,7 +70,13 @@ from .item import Dataset, FilePayloadMixin, Item, Session, Table
 from .template import PPTXLayout, Template
 from ..adr_utils import get_logger
 from ..compatibility import get_compatibility_warning_for_install_version
-from ..common_utils import PDFPageSize, populate_template, resolve_install_info, warn_deprecated
+from ..common_utils import (
+    PDFPageSize,
+    populate_template,
+    resolve_install_info,
+    validate_template_tree,
+    warn_deprecated,
+)
 from ..docker_support import DockerLauncher
 from ..exceptions import (
     ADRException,
@@ -108,6 +114,13 @@ class ADR:
     db_directory : str, optional
         Directory for a local SQLite database (and media subdirectory).
         Either this or ``databases`` is required unless ``in_memory=True``.
+        A missing directory is created. When media falls back to
+        ``<db_directory>/media``, that subdirectory is created if needed.
+        The database secret key is stored in ``<db_directory>/view_report.nexdb``,
+        the file the ADR launcher reads. If the file exists, its key is used and
+        replaces any ``CEI_NEXUS_SECRET_KEY`` value. If it is missing, it is
+        created with ``CEI_NEXUS_SECRET_KEY`` when that is set, or with a new
+        random key.
     databases : dict, optional
         Full ``DATABASES`` configuration. If provided, it replaces
         the default SQLite configuration. Must include a ``"default"`` key.
@@ -156,7 +169,8 @@ class ADR:
     InvalidAnsysPath
         If a valid Ansys installation cannot be located.
     InvalidPath
-        If a configured path does not exist and cannot be created.
+        If a configured path does not exist and cannot be created, or the
+        database secret key file ``view_report.nexdb`` cannot be read or written.
 
     Examples
     --------
@@ -273,19 +287,9 @@ class ADR:
                     try:
                         self._db_directory = self._check_dir(db_directory)
                     except InvalidPath:
-                        # Directory doesn't exist; create it (and "media") plus secret key.
-                        self._db_directory = Path(db_directory)
-                        self._db_directory.mkdir(parents=True, exist_ok=True)
-                        # media dir
-                        (self._db_directory / "media").mkdir(parents=True, exist_ok=True)
-                        # Create a secret key if not already present.
-                        if "CEI_NEXUS_SECRET_KEY" not in os.environ:
-                            # Make a random string that could be used as a secret key for the database
-                            secret_key = get_random_secret_key()
-                            os.environ["CEI_NEXUS_SECRET_KEY"] = secret_key
-                            # Auto-launch token for the report viewer.
-                            with open(self._db_directory / "view_report.nexdb", "w") as f:
-                                f.write(secret_key)
+                        # Directory doesn't exist; create it. Media is created below, where
+                        # its location is known: it may live outside the database directory.
+                        self._db_directory = self._create_dir(db_directory)
 
                     os.environ["CEI_NEXUS_LOCAL_DB_DIR"] = str(db_directory)
                 elif "CEI_NEXUS_LOCAL_DB_DIR" in os.environ:
@@ -295,14 +299,15 @@ class ADR:
                         "A database must be specified using either the 'db_directory'"
                         " or the 'databases' option."
                     )
+                # The database secret key lives in view_report.nexdb (see _load_secret_key).
+                self._load_secret_key(self._db_directory)
 
             # Media directory resolution.
             if media_directory is not None:
                 try:
                     self._media_directory = self._check_dir(media_directory)
                 except InvalidPath:
-                    self._media_directory = Path(media_directory)
-                    self._media_directory.mkdir(parents=True, exist_ok=True)
+                    self._media_directory = self._create_dir(media_directory)
 
                 os.environ["CEI_NEXUS_LOCAL_MEDIA_DIR"] = str(self._media_directory.parent)
             # CEI_NEXUS_LOCAL_MEDIA_DIR points to the parent of "media".
@@ -311,7 +316,12 @@ class ADR:
                     self._check_dir(os.environ["CEI_NEXUS_LOCAL_MEDIA_DIR"]) / "media"
                 )
             elif self._db_directory is not None:  # fallback to the DB directory
-                self._media_directory = self._check_dir(self._db_directory / "media")
+                # Create it like an explicit media_directory, so an existing but empty
+                # database directory (for example, made with mkdir first) also works.
+                try:
+                    self._media_directory = self._check_dir(self._db_directory / "media")
+                except InvalidPath:
+                    self._media_directory = self._create_dir(self._db_directory / "media")
             else:
                 raise ImproperlyConfiguredError(
                     "A media directory must be specified using either the 'media_directory'"
@@ -323,8 +333,7 @@ class ADR:
                 try:
                     self._static_directory = self._check_dir(static_directory)
                 except InvalidPath:
-                    self._static_directory = Path(static_directory)
-                    self._static_directory.mkdir(parents=True, exist_ok=True)
+                    self._static_directory = self._create_dir(static_directory)
 
                 os.environ["CEI_NEXUS_LOCAL_STATIC_DIR"] = str(static_directory)
             elif "CEI_NEXUS_LOCAL_STATIC_DIR" in os.environ:
@@ -410,6 +419,53 @@ class ADR:
         if not dir_path.exists() or not dir_path.is_dir():
             raise InvalidPath(extra_detail=dir_)
         return dir_path
+
+    def _create_dir(self, dir_: str | os.PathLike[str]) -> Path:
+        """Create *dir_* and any missing parents, returning it as a Path.
+
+        Raises
+        ------
+        InvalidPath
+            If the directory cannot be created, for example because a file has the
+            same name or the parent directory is read-only.
+        """
+        dir_path = Path(dir_)
+        try:
+            dir_path.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            self._logger.error(f"Could not create the directory '{dir_path}': {e}")
+            raise InvalidPath(extra_detail=f"{dir_path} could not be created: {e}") from e
+        return dir_path
+
+    def _load_secret_key(self, db_directory: Path) -> None:
+        """Set ``CEI_NEXUS_SECRET_KEY`` from the database's ``view_report.nexdb`` file.
+
+        The ADR launcher reads the first line of this file and sets
+        ``CEI_NEXUS_SECRET_KEY`` from it, so serverless ADR does the same and both run
+        the database with one key. A missing file is created with the current
+        ``CEI_NEXUS_SECRET_KEY`` or, if that is not set, a new random key.
+
+        Raises
+        ------
+        InvalidPath
+            If the file cannot be read or written.
+        """
+        key_file = db_directory / "view_report.nexdb"
+        try:
+            if key_file.is_file():
+                with open(key_file, encoding="utf-8") as f:
+                    secret_key = f.readline().strip()
+                # Like the launcher, an empty file leaves the key unchanged.
+                if secret_key:
+                    os.environ["CEI_NEXUS_SECRET_KEY"] = secret_key
+                return
+            secret_key = os.environ.get("CEI_NEXUS_SECRET_KEY") or get_random_secret_key()
+            with open(key_file, "w", encoding="utf-8") as f:
+                f.write(secret_key)
+        except OSError as e:
+            self._logger.error(f"Could not read or write the secret key file '{key_file}': {e}")
+            raise InvalidPath(extra_detail=f"{key_file} could not be read or written: {e}") from e
+        os.environ["CEI_NEXUS_SECRET_KEY"] = secret_key
 
     @staticmethod
     def _migrate_db(db: str) -> None:
@@ -1381,6 +1437,10 @@ class ADR:
         ------
         FileNotFoundError
             If the file does not exist.
+        JSONImportError
+            If the file is not valid JSON or does not hold a valid template tree, or
+            creating or saving a template fails. The original error is chained as
+            ``__cause__``.
         """
         warn_deprecated(
             "'ADR.load_templates_from_file'",
@@ -1391,8 +1451,11 @@ class ADR:
         if not Path(file_path).exists():
             raise FileNotFoundError(f"The file '{file_path}' does not exist.")
 
-        with open(file_path, encoding="utf-8") as f:
-            templates_json = json.load(f)
+        try:
+            with open(file_path, encoding="utf-8") as f:
+                templates_json = json.load(f)
+        except ValueError as exc:
+            raise JSONImportError(extra_detail=f"{file_path} is not valid JSON: {exc}") from exc
 
         self._load_templates(templates_json)
 
@@ -1434,22 +1497,22 @@ class ADR:
 
         Raises
         ------
-        ADRException
-            If no root (parent-less) template can be found in the mapping.
+        JSONImportError
+            If the mapping is not a valid template tree, or creating or saving a template
+            fails. The original error is chained as ``__cause__``.
         """
-        root_id_str = None
-        for template_id_str, template_attr in templates.items():
-            if template_attr["parent"] is None:
-                root_id_str = template_id_str
-                break
-
-        if root_id_str is None:
-            raise ADRException("No report or root template found in the provided templates.")
-
-        root_attr = templates[root_id_str]
-        root_template = self._populate_template(root_id_str, root_attr, None)
-        root_template.save()
-        self._build_templates_from_parent(root_id_str, root_template, templates)
+        try:
+            root_id_str = validate_template_tree(templates, self._logger)
+            with transaction.atomic():
+                root_attr = templates[root_id_str]
+                root_template = self._populate_template(root_id_str, root_attr, None)
+                root_template.save()
+                self._build_templates_from_parent(root_id_str, root_template, templates)
+        except JSONImportError:
+            raise
+        except Exception as exc:
+            self._logger.exception("The JSON import failed.")
+            raise JSONImportError(extra_detail=str(exc)) from exc
 
     def import_items_from_json(self, document: str | Path | dict) -> int:
         """Import report items from a JSON document into the database.
@@ -2196,7 +2259,8 @@ class ADR:
         Parameters
         ----------
         filename : str or Path, optional
-            Output PDF path. If omitted, uses ``"<guid>.pdf"``.
+            Output PDF path. Missing parent directories are created.
+            If omitted, uses ``"<guid>.pdf"``.
         context : dict, optional
             Additional rendering context.
         item_filter : str, optional
@@ -2236,9 +2300,16 @@ class ADR:
             If no keyword arguments are provided or browser PDF rendering fails.
         ImproperlyConfiguredError
             If ``static_directory`` is not configured.
+        OSError
+            If the output directory or file cannot be created or opened.
 
         Notes
         -----
+        An existing output file is replaced only after the new PDF is fully
+        written, so a failed export leaves it unchanged. A new PDF gets the default
+        file permissions, and a replaced PDF keeps its permissions. If ``filename``
+        is an existing directory, ``IsADirectoryError`` is raised before rendering.
+
         Browser-PDF readiness waits cover ADR-owned signals such as web-component
         initialization, fonts, MathJax, Plotly, images, and videos. HTML items and
         layout ``HTML`` fragments are rendered as raw macro-expanded HTML by the
@@ -2270,9 +2341,18 @@ class ADR:
                 "At least one keyword argument must be provided to fetch the report."
             )
 
+        # Look the template up once: its GUID names the default file, and the same
+        # object is rendered below without a second lookup.
         template = Template.get(**kwargs)
-        # Render from the object already resolved above; its GUID remains
-        # available for the default filename without a second template lookup.
+        if filename is not None:
+            output_path = Path(filename)
+        else:
+            output_path = Path(f"{template.guid}.pdf")
+
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        if output_path.is_dir():
+            raise IsADirectoryError(f"The output path '{output_path}' is an existing directory.")
+
         pdf_stream = self._render_template_as_browser_pdf(
             template,
             context=context,
@@ -2286,13 +2366,23 @@ class ADR:
             render_timeout=render_timeout,
         )
 
-        if filename is not None:
-            output_path = Path(filename)
-        else:
-            output_path = Path(f"{template.guid}.pdf")
-
-        with open(output_path, "wb") as f:
-            f.write(pdf_stream)
+        # Write to a temporary file in the destination folder, then move it over the
+        # destination. An existing PDF is replaced only by a complete new one, and a
+        # failed write leaves no partial file. The same folder keeps both files on one
+        # filesystem, which os.replace needs. "xb" creates the file with the process's
+        # normal permissions; tempfile would make it readable by its owner only.
+        temp_path = output_path.with_name(f"{output_path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            with temp_path.open("xb") as temp_file:
+                temp_file.write(pdf_stream)
+            if output_path.exists():
+                # Keep the permissions of the PDF being replaced.
+                shutil.copymode(output_path, temp_path)
+            os.replace(temp_path, output_path)
+        except BaseException:
+            # BaseException also covers KeyboardInterrupt and SystemExit.
+            temp_path.unlink(missing_ok=True)
+            raise
         self._logger.info(f"Successfully exported browser PDF to: {output_path}")
 
     @staticmethod

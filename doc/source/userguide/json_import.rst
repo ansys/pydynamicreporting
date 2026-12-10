@@ -148,9 +148,8 @@ with ``id``, and refers to its parent and children by their ``id``:
 ==================  ========  =================================================
 Key                 Required  Description
 ==================  ========  =================================================
-``id``              yes       ``Template_`` followed by a whole number, such as
-                              ``"Template_0"``. Each template needs its own
-                              ``id``.
+``id``              yes       Any string, such as ``"Template_0"``. Each
+                              template needs its own ``id``.
 ``name``            yes       Template name. The name of the top-level template
                               is the report name.
 ``report_type``     yes       Template type, such as ``"Layout:basic"``. See
@@ -159,9 +158,9 @@ Key                 Required  Description
                               the top-level template.
 ``children``        yes       ``id`` of each child template, in order. Can be
                               an empty list.
-``item_filter``     yes       Item filter, such as
-                              ``"A|i_tags|cont|section=intro;"``. Use ``""``
-                              for no filter.
+``item_filter``     no        Item filter, such as
+                              ``"A|i_tags|cont|section=intro;"``. Leave it out
+                              or use ``""`` for no filter.
 ``params``          no        Template parameters and properties, as an
                               object, such as ``{"HTML": "<h1>Results</h1>"}``.
 ``sort_selection``  no        ``"all"``, ``"first"``, ``"last"``, or ``""`` for

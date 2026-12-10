@@ -42,7 +42,6 @@ import pytest
 
 from ansys.dynamicreporting.core.exceptions import InvalidPath, JSONImportError
 from ansys.dynamicreporting.core.utils import report_objects
-from ansys.dynamicreporting.core.utils.exceptions import TemplateEditorJSONLoadingError
 from ansys.dynamicreporting.core.utils.json_import import (
     build_template_document,
     load_template_document,
@@ -92,6 +91,15 @@ def _pushed(server):
         objects = call.args[0]
         pushed.extend(objects if isinstance(objects, list) else [objects])
     return pushed
+
+
+def _link_children(templates):
+    """List each template under its parent, as the server does when it saves them."""
+    by_guid = {template.guid: template for template in templates}
+    for template in templates:
+        if template.parent in by_guid:
+            by_guid[template.parent].children.append(template.guid)
+    return templates
 
 
 def _shape(templates):
@@ -166,7 +174,7 @@ def test_load_leaves_the_callers_document_unchanged():
 
     templates = load_template_document(document, LOGGER)
     assert document == before
-    # Service mode renames a clashing root this way; the caller's entry keeps its name.
+    # The returned mapping is a copy: changing an entry leaves the caller's document unchanged.
     templates["Template_0"]["name"] = "A (1)"
     assert document == before
 
@@ -256,7 +264,7 @@ def test_build_and_load_round_trip():
 def test_import_builds_the_tree_with_the_right_parents_and_children(rest_server):
     assert rest_server.import_templates_from_json(_document(*TREE)) == 4
 
-    assert _shape(_pushed(rest_server)) == {
+    assert _shape(_link_children(_pushed(rest_server))) == {
         "A": (None, ["B", "C"]),
         "B": ("A", ["D"]),
         "C": ("A", []),
@@ -299,8 +307,8 @@ def test_import_sets_each_templates_attributes(rest_server):
 def test_import_saves_the_root_before_its_children(rest_server):
     rest_server.import_templates_from_json(_document(*TREE))
 
-    first_push = rest_server.put_objects.call_args_list[0].args[0]
-    assert first_push.name == "A"
+    first_saved = _pushed(rest_server)[0]
+    assert first_saved.name == "A"
 
 
 @pytest.mark.unit
@@ -386,7 +394,6 @@ def test_import_warnings_go_to_the_given_logger(rest_server, caplog):
 @pytest.mark.parametrize(
     ("root", "message"),
     [
-        pytest.param(_entry("Root", "A"), "invalid template name: 'Root'", id="bad-id"),
         pytest.param(
             _entry("Template_0", "A", report_type="Layout:nope"),
             "invalid 'report_type' value: 'Layout:nope'",
@@ -400,10 +407,9 @@ def test_import_warnings_go_to_the_given_logger(rest_server, caplog):
     ],
 )
 def test_a_loader_error_is_raised_as_json_import_error(rest_server, root, message):
-    with pytest.raises(JSONImportError, match=message) as excinfo:
+    with pytest.raises(JSONImportError, match=message):
         rest_server.import_templates_from_json(_document(root))
 
-    assert isinstance(excinfo.value.__cause__, TemplateEditorJSONLoadingError)
     rest_server.put_objects.assert_not_called()
 
 
@@ -515,7 +521,7 @@ def test_export_then_import_round_trips(rest_server, report_tree):
 
     assert rest_server.import_templates_from_json(exported) == 4
 
-    imported = _pushed(rest_server)
+    imported = _link_children(_pushed(rest_server))
     rest_server.get_objects.return_value = imported
     (root,) = [template for template in imported if template.parent is None]
     assert rest_server.export_templates_to_dict(root.guid) == exported

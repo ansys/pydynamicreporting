@@ -31,9 +31,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE` environment variables while it runs.
 - The default ADR install version is now 27.2 (`272`). When no installation or
   version is given, install discovery probes 27.2, then 27.1, then 26.1.
+- Template imports (`ADR.load_templates`, `ADR.load_templates_from_file`,
+  `Server.load_templates`, `Server.load_templates_from_file` and
+  `Service.load_templates`) raise `JSONImportError`, an `ADRException`, for every
+  failure: invalid JSON, an invalid template tree, an invalid template value or a
+  failed upload. The original error is chained as `__cause__`. Before, they
+  raised `TemplateEditorJSONLoadingError` (a `RuntimeError`), `ValueError`,
+  `TypeError` or other errors depending on the problem.
+- `Service.load_templates` raises `JSONImportError` when an import fails, in
+  addition to logging it. Before, invalid JSON and invalid files were only logged.
+- `Service.load_templates` no longer renames the root template when a report with
+  the same name exists. The root keeps the name from the file.
+- Template JSON files are checked as a whole before anything is created: exactly
+  one root, every parent and child present, each template listed once under its
+  parent, and no cycles.
+- Template labels such as `Template_0` can be any string. They only link parents
+  and children within the file.
+- Serverless `Image` accepts ordinary (non-enhanced) TIFF files and stores them as
+  PNG. Images in a mode PNG cannot store, such as `F`, `CMYK` or `YCbCr`, raise
+  `ADRException` when the `Image` is created.
+- Serverless browser-PDF export creates missing parent folders and raises
+  `IsADirectoryError` before rendering when `filename` is a folder. An existing PDF
+  is replaced only by a complete new one.
+- Serverless `ADR` keeps the database secret key in
+  `<db_directory>/view_report.nexdb`, the file the ADR launcher reads. An existing
+  file's key is used and replaces any `CEI_NEXUS_SECRET_KEY` value; a missing file
+  is created with `CEI_NEXUS_SECRET_KEY` or a new random key. Before, the file was
+  written only for a new `db_directory` and never read. Opening an existing
+  database folder that has no `view_report.nexdb` creates one with a new key,
+  which signs out existing browser sessions for that database.
+- Serverless `ADR` raises `InvalidPath` when it cannot create the database, media
+  or static directory, for example because a file has the same name. Before, it
+  raised `FileExistsError` or another `OSError`.
+- Template imports raise `JSONImportError` when a template `name` is not a string.
 
 ### Deprecated
 
+- `ansys.dynamicreporting.core.utils.exceptions.TemplateEditorJSONLoadingError`.
+  Importing it returns `JSONImportError` and emits a `DeprecationWarning`.
 - The template JSON methods `Service.load_templates()`, `Report.export_json()`, serverless
   `ADR.load_templates()`, `ADR.load_templates_from_file()`, `Template.to_dict()`, and
   `Template.to_json()`, and the low-level `Server.load_templates()`,
@@ -54,15 +89,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- When `Service.load_templates()` fails on an invalid template, it now deletes the partial
-  report that it created, whatever the error. Before, it did so for some errors only, and if it
-  had renamed the imported report because the service already had a report with that name, it
-  deleted that existing report instead.
-- When `Service.load_templates()` renames the imported report, it now picks the first free
-  name, such as `Report (2)`. Before, it could pick a name that another report already had.
-- `Service.load_templates()` and the low-level `Server.load_templates()` now create each
-  template under its own parent. Before, the children of every section except the last were
-  created under the last section of the same level.
 - Browser-PDF export wraps tree labels and values, including long identifiers,
   within the available column width instead of clipping them on narrow pages.
 - Browser-PDF export no longer squeezes a visual into the space left by a long
@@ -87,6 +113,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   over an older installation.
 - Browser-PDF warnings about a missing or damaged browser package now go to the
   logger used by the export instead of the package's default logger.
+- A serverless template import that fails no longer leaves part of the template
+  tree in the database.
+- A remote template import checks every template value before uploading, and
+  removes the templates it uploaded if the upload fails.
+- `Service.load_templates` no longer deletes an existing report whose name matches
+  the root of a file that fails to import.
+- `Service.load_templates` no longer crashes with `UnboundLocalError`, `KeyError`
+  or `AttributeError` on a file without a usable root template.
+- Remote template imports attached every grandchild to the last child of its
+  parent (#650).
+- Orphaned templates in a JSON file are reported instead of being silently
+  skipped.
+- Retrying `Image.save` after a failed PNG conversion no longer stores the
+  original image bytes under a `.png` name.
+- `is_enhanced` returns the image to its first page, so a plain multi-page TIFF is
+  stored from its first page instead of a later one.
+- Serverless browser-PDF export keeps normal file permissions on Linux: a new PDF
+  gets the default permissions and a replaced PDF keeps its own.
+- Loading a template file written by `Template.to_json` no longer logs an
+  "extra keys" warning for the `guid` key it contains.
+- Serverless `ADR(db_directory=...)` works with an existing empty directory. It
+  creates `<db_directory>/media` when media falls back to it, instead of raising
+  `InvalidPath`, and no longer creates an unused `<db_directory>/media` when media
+  is configured elsewhere.
 
 ## [1.0.0rc4] - 2026-11-02
 

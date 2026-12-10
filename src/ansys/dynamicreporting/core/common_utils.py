@@ -42,15 +42,19 @@ import os
 from pathlib import Path
 import platform
 import re
-from typing import ParamSpec, TypeVar
+from typing import TYPE_CHECKING, ParamSpec, TypeVar
 import warnings
 
 import bleach
 
 from .compatibility import AUTO_DETECT_INSTALL_VERSIONS, DEFAULT_ANSYS_INSTALL_VERSION
-from .constants import JSON_NECESSARY_KEYS, JSON_TEMPLATE_KEYS, REPORT_TYPES
-from .exceptions import InvalidAnsysPath
-from .utils.exceptions import TemplateEditorJSONLoadingError
+from .constants import JSON_REQUIRED_KEYS, JSON_TEMPLATE_KEYS, REPORT_TYPES
+from .exceptions import InvalidAnsysPath, JSONImportError
+
+if TYPE_CHECKING:
+    # Only for type hints: report_objects imports this module at runtime.
+    from .serverless.template import Template
+    from .utils.report_objects import TemplateREST
 
 logger = logging.getLogger(__name__)
 
@@ -380,43 +384,38 @@ def get_install_info(
     return resolved_install.install_dir, resolved_install.version
 
 
-def _check_template_name_convention(template_name):
-    if template_name is None:
-        return True
-    parts = template_name.split("_")
-    return len(parts) == 2 and parts[0] == "Template" and parts[1].isdigit()
+def _check_template(
+    template_id_str: str, template_attr: dict, logger: logging.Logger | None = None
+) -> None:
+    if not isinstance(template_attr, dict):
+        raise JSONImportError(f"The entries under '{template_id_str}' must be a dictionary.")
+    # Labels only link parents and children inside the file, so any string works.
+    if not isinstance(template_id_str, str):
+        raise JSONImportError(f"The template label {template_id_str!r} must be a string.")
 
+    # Check missing required keys. The message wording is kept for existing callers.
+    for required_key in JSON_REQUIRED_KEYS:
+        if required_key not in template_attr:
+            raise JSONImportError(
+                f"The loaded JSON file is missing a necessary key: '{required_key}'\n"
+                f"Please check the entries under '{template_id_str}'."
+            )
 
-def _check_template(template_id_str, template_attr, logger=None):
-    # Check template_id_str
-    if not _check_template_name_convention(template_id_str):
-        raise TemplateEditorJSONLoadingError(
-            f"The loaded JSON file has an invalid template name: '{template_id_str}' as the key.\n"
-            "Please note that the naming convention is 'Template_{NONE_NEGATIVE_NUMBER}'"
-        )
+    if not isinstance(template_attr["name"], str):
+        raise JSONImportError(f"The 'name' entry under '{template_id_str}' must be a string.")
 
-    # Check parent and children template name convention
-    if not _check_template_name_convention(template_attr["parent"]):
-        raise TemplateEditorJSONLoadingError(
-            f"The loaded JSON file has an invalid template name: '{template_attr['parent']}' "
-            f"that does not have the correct name convention under the key: 'parent' of '{template_id_str}'\n"
-            "Please note that the naming convention is 'Template_{NONE_NEGATIVE_NUMBER}'"
+    if not isinstance(template_attr["children"], list):
+        raise JSONImportError(f"The 'children' entry under '{template_id_str}' must be a list.")
+
+    if template_attr["parent"] is not None and not isinstance(template_attr["parent"], str):
+        raise JSONImportError(
+            f"The 'parent' entry under '{template_id_str}' must be a string or null."
         )
 
     for child_name in template_attr["children"]:
-        if not _check_template_name_convention(child_name):
-            raise TemplateEditorJSONLoadingError(
-                f"The loaded JSON file has an invalid template name: '{child_name}' "
-                f"that does not have the correct name convention under the key: 'children' of '{template_id_str}'\n"
-                "Please note that the naming convention is 'Template_{NONE_NEGATIVE_NUMBER}'"
-            )
-
-    # Check missing necessary keys
-    for necessary_key in JSON_NECESSARY_KEYS:
-        if necessary_key not in template_attr.keys():
-            raise TemplateEditorJSONLoadingError(
-                f"The loaded JSON file is missing a necessary key: '{necessary_key}'\n"
-                f"Please check the entries under '{template_id_str}'."
+        if not isinstance(child_name, str):
+            raise JSONImportError(
+                f"Each 'children' entry under '{template_id_str}' must be a string."
             )
 
     # Add warnings to the logger about the extra keys
@@ -430,36 +429,131 @@ def _check_template(template_id_str, template_attr, logger=None):
 
     # Check report_type
     if template_attr["report_type"] not in REPORT_TYPES:
-        raise TemplateEditorJSONLoadingError(
+        raise JSONImportError(
             f"The loaded JSON file has an invalid 'report_type' value: '{template_attr['report_type']}'"
         )
 
     # Check item_filter
     common_error_str = "The loaded JSON file does not follow the correct item_filter convention!\n"
-    for query_stanza in template_attr["item_filter"].split(";"):
+    item_filter = template_attr.get("item_filter", "")
+    if not isinstance(item_filter, str):
+        raise JSONImportError(common_error_str + "The filter must be a string.")
+    for query_stanza in item_filter.split(";"):
         if len(query_stanza) > 0:
             parts = query_stanza.split("|")
             if len(parts) != 4:
-                raise TemplateEditorJSONLoadingError(
+                raise JSONImportError(
                     f"{common_error_str}Each part should be divided by '|', "
                     f"while the input is '{query_stanza}' under '{template_id_str}', which does not have 3 '|'s"
                 )
             if parts[0] not in ["A", "O"]:
-                raise TemplateEditorJSONLoadingError(
+                raise JSONImportError(
                     f"{common_error_str}The first part of the filter can only be 'A' or 'O', "
                     f"while the first part of the input is '{parts[0]}' under '{template_id_str}'"
                 )
             prefix = ["i_", "s_", "d_", "t_"]
             if parts[1][0:2] not in prefix:
-                raise TemplateEditorJSONLoadingError(
+                raise JSONImportError(
                     f"{common_error_str}The second part of the filter can only be '{prefix}', "
                     f"while the second part of the input is '{parts[1]}' under '{template_id_str}'"
                 )
-    # TODO: check 'sort_selection' and 'params'
 
 
-def populate_template(id_str, attr, parent_template, create_template_func, logger=None, *args):
-    _check_template(id_str, attr, logger)
+def validate_template_tree(templates: dict, logger: logging.Logger | None = None) -> str:
+    """Validate the structure and links of a template tree before persistence.
+
+    Field values such as ``params`` and ``sort_selection`` are not checked here; the
+    template model setters validate them when the templates are populated.
+
+    Parameters
+    ----------
+    templates : dict
+        JSON-compatible mapping of template IDs to attributes.
+    logger : logging.Logger, optional
+        Logger that receives a warning for each unknown key in a template entry.
+
+    Returns
+    -------
+    str
+        ID of the single root template.
+
+    Raises
+    ------
+    JSONImportError
+        If the hierarchy is invalid or a template has invalid or missing attributes.
+    """
+    if not isinstance(templates, dict):
+        raise JSONImportError("Templates must be a dictionary.")
+    # Check every entry first, so a malformed entry is reported as such instead of
+    # as a missing root.
+    for template_id, attributes in templates.items():
+        _check_template(template_id, attributes, logger)
+
+    root_ids = [
+        template_id for template_id, attributes in templates.items() if attributes["parent"] is None
+    ]
+    if not root_ids:
+        raise JSONImportError("No report or root template found in the provided templates.")
+    if len(root_ids) != 1:
+        raise JSONImportError("The provided templates must contain exactly one root template.")
+    root_id = root_ids[0]
+
+    child_parents = {}
+    for template_id, attributes in templates.items():
+        for child_id in attributes["children"]:
+            if child_id not in templates:
+                raise JSONImportError(f"Missing child template '{child_id}' under '{template_id}'.")
+            if child_id in child_parents:
+                raise JSONImportError(f"Child template '{child_id}' is listed more than once.")
+            child_parents[child_id] = template_id
+
+    if root_id in child_parents:
+        raise JSONImportError(f"A cycle lists root template '{root_id}' as a child.")
+    for template_id, attributes in templates.items():
+        if template_id == root_id:
+            continue
+        parent_id = attributes["parent"]
+        if parent_id not in templates:
+            raise JSONImportError(f"Missing parent template '{parent_id}' for '{template_id}'.")
+        if template_id not in child_parents:
+            raise JSONImportError(
+                f"Orphaned template '{template_id}' is not listed under its parent."
+            )
+        if child_parents[template_id] != parent_id:
+            raise JSONImportError(
+                f"The parent of '{template_id}' does not match its listed parent."
+            )
+
+    visited = set()
+    visiting = set()
+    for template_id in templates:
+        if template_id in visited:
+            continue
+        pending = [(template_id, False)]
+        while pending:
+            current_id, finished = pending.pop()
+            if finished:
+                visiting.remove(current_id)
+                visited.add(current_id)
+            elif current_id in visiting:
+                raise JSONImportError(f"A cycle includes template '{current_id}'.")
+            elif current_id not in visited:
+                visiting.add(current_id)
+                pending.append((current_id, True))
+                pending.extend((child_id, False) for child_id in templates[current_id]["children"])
+    return root_id
+
+
+def populate_template(
+    id_str: str,
+    attr: dict,
+    parent_template: "Template | TemplateREST | None",
+    create_template_func: Callable[..., "Template | TemplateREST"],
+    logger: logging.Logger | None = None,
+    *args: object,
+) -> "Template | TemplateREST":
+    # The loaders run validate_template_tree on the whole tree first, so ``attr`` is
+    # already checked. ``logger`` is accepted for existing callers and is unused.
     template = create_template_func(
         *args, name=attr["name"], parent=parent_template, report_type=attr["report_type"]
     )

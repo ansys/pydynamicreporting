@@ -24,7 +24,7 @@
 
 The unit tests need no service. ``Service.__new__`` skips the launcher, and the
 offline ``Server`` keeps its templates in a list (see ``_TemplateStore``), so the
-real document checks, template loader, root rename and cleanup run. The round
+real document checks and template loader run. The round
 trip at the end runs against a real service.
 """
 
@@ -76,6 +76,10 @@ class _TemplateStore:
             # A real push serializes the template the same way, which sets ``master``.
             template.get_url_data()
             self.templates.append(template)
+            # Like the server, list each saved child under its parent.
+            for parent in self.templates:
+                if parent.guid == template.parent and template.guid not in parent.children:
+                    parent.children.append(template.guid)
         return requests.codes.ok
 
     def del_objects(self, objects):
@@ -204,46 +208,11 @@ def test_import_templates_from_a_file_ignores_the_items_section(service, store, 
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    "existing, imported_name",
-    [
-        ([("Report", None)], "Report (2)"),
-        ([("Report", None), ("Report (2)", None)], "Report (3)"),
-        # The first free number, so the new name never matches an existing report.
-        ([("Report", None), ("Report (3)", None)], "Report (2)"),
-        # Only a top-level report clashes, not a section with the same name.
-        ([("Other", None), ("Report", "parent-guid")], "Report"),
-    ],
-    ids=["clash", "second-clash", "gap", "section-name"],
-)
-def test_import_templates_renames_the_root_on_a_name_clash(
-    service, store, caplog, existing, imported_name
-):
-    store.templates = [_saved_template(name, parent) for name, parent in existing]
-    saved = list(store.templates)
-    document = _report()
-    snapshot = copy.deepcopy(document)
-
-    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
-        count = service.import_templates_from_json(document)
-
-    assert count == 3
-    root = store.templates[len(saved)]
-    assert root.master and root.name == imported_name
-    # The existing templates keep their names, and the caller's document is unchanged.
-    assert store.templates[: len(saved)] == saved
-    assert [template.name for template in saved] == [name for name, _ in existing]
-    assert document == snapshot
-    renamed = imported_name != "Report"
-    assert (f"automatically renamed to: '{imported_name}'" in caplog.text) is renamed
-
-
-@pytest.mark.unit
 def test_import_templates_reports_an_invalid_template_as_json_import_error(service, store):
     with pytest.raises(JSONImportError, match="invalid 'report_type'"):
         service.import_templates_from_json(_report(report_type="Layout:nope"))
 
-    # The root was saved before the invalid section was found, and is removed again.
+    # The tree is checked before anything is uploaded.
     assert store.templates == []
 
 
@@ -251,62 +220,14 @@ def test_import_templates_reports_an_invalid_template_as_json_import_error(servi
 @pytest.mark.parametrize(
     "intro", [{"sort_selection": "middle"}, {"params": "{}"}], ids=["sort_selection", "params"]
 )
-def test_import_templates_removes_the_root_after_any_loader_error(service, store, intro):
-    # The template setters reject these values with ValueError, not with the
-    # template check's own exception, after the root was saved.
+def test_import_templates_uploads_nothing_after_any_loader_error(service, store, intro):
+    # The template setters reject these values with ValueError while the tree is
+    # built locally, before anything is uploaded.
     with pytest.raises(JSONImportError) as info:
         service.import_templates_from_json(_report(**intro))
 
     assert isinstance(info.value.__cause__, ValueError)
     assert store.templates == []
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    "failing, message",
-    [("get_objects", "connection lost"), ("del_objects", "permission denied")],
-)
-def test_a_failed_cleanup_keeps_the_import_error(service, store, caplog, failing, message):
-    lookups = []
-
-    def get_objects(objtype=None, query=None):
-        # The first lookup is the name check before the load; the second is the cleanup.
-        lookups.append(objtype)
-        if failing == "get_objects" and len(lookups) > 1:
-            raise RuntimeError(message)
-        return store.get_objects(objtype, query)
-
-    service.serverobj.get_objects.side_effect = get_objects
-    if failing == "del_objects":
-        service.serverobj.del_objects.side_effect = RuntimeError(message)
-
-    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
-        with pytest.raises(JSONImportError, match="invalid 'report_type'"):
-            service.import_templates_from_json(_report(report_type="Layout:nope"))
-
-    assert message in caplog.text
-
-
-@pytest.mark.unit
-def test_failed_import_after_a_rename_removes_only_the_new_root(service, store):
-    # Regression: the cleanup used to delete every template with the original root
-    # name, which after a rename is the user's existing report.
-    existing_root = _saved_template("Report")
-    existing_section = _saved_template("Intro", parent=existing_root.guid)
-    # Sections of another report, named like the imported root before and after the rename.
-    same_name_section = _saved_template("Report", parent="other-report-guid")
-    renamed_name_section = _saved_template("Report (2)", parent="other-report-guid")
-    existing = [existing_root, existing_section, same_name_section, renamed_name_section]
-    store.templates = list(existing)
-
-    with pytest.raises(JSONImportError):
-        service.import_templates_from_json(_report(report_type="Layout:nope"))
-
-    service.serverobj.del_objects.assert_called_once()
-    ((removed,),) = service.serverobj.del_objects.call_args.args
-    assert removed.name == "Report (2)" and removed.master
-    assert all(removed is not template for template in existing)
-    assert store.templates == existing
 
 
 @pytest.mark.unit
@@ -378,23 +299,21 @@ def test_load_templates_warns_and_still_reads_the_old_format(service, store, tmp
 
 
 @pytest.mark.unit
-def test_load_templates_logs_invalid_json_and_returns(service, tmp_path, caplog):
+def test_load_templates_logs_and_raises_on_invalid_json(service, tmp_path, caplog):
     path = tmp_path / "broken.json"
     path.write_text("{not json", encoding="utf-8")
 
     with caplog.at_level(logging.ERROR, logger=LOGGER_NAME):
         with pytest.warns(DeprecationWarning):
-            result = service.load_templates(str(path))
+            with pytest.raises(JSONImportError, match="is not valid JSON"):
+                service.load_templates(str(path))
 
-    assert result is None
     assert "does not have a correct JSON format" in caplog.text
     service.serverobj.put_objects.assert_not_called()
 
 
 @pytest.mark.unit
-def test_load_templates_logs_an_invalid_template_instead_of_raising(
-    service, store, tmp_path, caplog
-):
+def test_load_templates_logs_and_raises_on_an_invalid_template(service, store, tmp_path, caplog):
     old_format = {
         entry.pop("id"): entry
         for entry in copy.deepcopy(_report(report_type="Layout:nope")["templates"])
@@ -404,10 +323,10 @@ def test_load_templates_logs_an_invalid_template_instead_of_raising(
 
     with caplog.at_level(logging.ERROR, logger=LOGGER_NAME):
         with pytest.warns(DeprecationWarning):
-            service.load_templates(str(path))
+            with pytest.raises(JSONImportError, match="invalid 'report_type'"):
+                service.load_templates(str(path))
 
     assert "does not conform to the schema" in caplog.text
-    assert "invalid 'report_type'" in caplog.text
     assert store.templates == []
 
 
