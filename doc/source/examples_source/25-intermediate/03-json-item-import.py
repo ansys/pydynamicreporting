@@ -30,16 +30,20 @@ Build a JSON document, write it to disk, and import it with
 :func:`Service.import_items_from_json<ansys.dynamicreporting.core.Service.import_items_from_json>`.
 
 The same document works in serverless mode with
-:func:`ADR.import_items_from_json<ansys.dynamicreporting.core.serverless.ADR.import_items_from_json>`.
+:func:`ADR.import_items_from_json<ansys.dynamicreporting.core.serverless.adr.ADR.import_items_from_json>`.
 
 .. warning::
 
    **Beta.** The format and the Python API may change in a future release.
+   For the format, see :ref:`ref_json_import_guide`.
 
 .. note::
 
-   This import creates items only. See :ref:`ref_create_report_templates`
-   for creating report templates.
+   This import creates items only. The same document can also hold report
+   templates, which
+   :func:`Service.import_templates_from_json<ansys.dynamicreporting.core.Service.import_templates_from_json>`
+   imports, as in :ref:`ref_json`. See :ref:`ref_create_report_templates`
+   for creating report templates in Python.
 
 .. note::
 

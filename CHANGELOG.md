@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Beta: import report items and report templates from one versioned JSON document
+  (`schema_version` `"1.0.0"`), and export report templates to it. The document holds an
+  `items` list and a `templates` list, and each import reads only its own section, so one
+  document can hold a report and its items. `Service`, serverless `ADR`, and the low-level
+  `Server` provide `import_items_from_json()` and `import_templates_from_json()`, which take a
+  file path or a dictionary and return the number of objects created. Invalid documents raise
+  `JSONImportError`.
+- Beta: `export_templates_to_dict()` and `export_templates_to_json()` on service-mode `Report`
+  and serverless root `Template` objects, and on `Service` (by report name), serverless `ADR`
+  (by template fields such as `name`), and the low-level `Server` (by report GUID). The result
+  is the JSON document that `import_templates_from_json()` reads.
+
 ### Changed
 
 - Document ADR's return to multiple releases per year while retaining the
@@ -55,6 +69,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - `ansys.dynamicreporting.core.utils.exceptions.TemplateEditorJSONLoadingError`.
   Importing it returns `JSONImportError` and emits a `DeprecationWarning`.
+- The template JSON methods `Service.load_templates()`, `Report.export_json()`, serverless
+  `ADR.load_templates()`, `ADR.load_templates_from_file()`, `Template.to_dict()`, and
+  `Template.to_json()`, and the low-level `Server.load_templates()`,
+  `Server.load_templates_from_file()`, `Server.get_templates_as_dict()`, and
+  `Server.store_json()` are deprecated since 1.1.0 and will be removed in 2.0, along with the
+  template JSON format they read and write. They still work and issue a `DeprecationWarning`
+  that names the replacement: `import_templates_from_json()`, `export_templates_to_dict()`, or
+  `export_templates_to_json()`. To convert a file, load it with the deprecated method and
+  export the report with `export_templates_to_json()`. Unlike the deprecated export methods,
+  the new ones don't make the file read-only, and unlike `Template.to_json()`, they don't add
+  `.json` to the file name.
+- The `file_name` parameter of `Report.export_pdf()`, `Report.export_browser_pdf()`,
+  `Server.export_report_as_pdf()`, `Server.export_report_as_browser_pdf()`,
+  `Server.export_report_as_pptx()`, and `examples.download_file()`, and the `output_file_name`
+  parameter of `generate_enhanced_image_as_tiff()`, are renamed to `filename`. The old names
+  are deprecated since 1.1.0 and will be removed in 2.0. Passing one by keyword still works
+  and issues a `DeprecationWarning`; passing it together with `filename` raises `TypeError`.
 
 ### Fixed
 
