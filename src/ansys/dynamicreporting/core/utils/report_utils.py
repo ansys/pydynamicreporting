@@ -356,7 +356,6 @@ def PIL_image_to_data(
         else:
             png_image.save(buff, "PNG")
         buff.seek(0)
-        data["format"] = "png"
         data["file_data"] = buff.read()
     if imghandle:
         imghandle.close()
