@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -45,6 +45,7 @@ import pytz
 
 from . import extremely_ugly_hacks, report_utils
 from ..common_utils import check_dictionary_for_html
+from ..constants import ANIMATION_EXTENSIONS, IMAGE_EXTENSIONS, SCENE_EXTENSIONS
 from ..exceptions import TemplateDoesNotExist, TemplateReorderOutOfBounds
 from .encoders import PayloaddataEncoder
 
@@ -898,6 +899,9 @@ class ItemREST(BaseRESTObject):
     type_none = "none"  # no additional payload
     type_tree = "tree"  # payload is a dict representing a tree
 
+    # Item types whose payload is a file.
+    file_types = (type_img, type_scn, type_anim, type_file)
+
     def __init__(self):
         super().__init__()
         self.sequence = 0
@@ -1119,12 +1123,7 @@ class ItemREST(BaseRESTObject):
         return None
 
     def is_file_protocol(self):
-        return self.type in [
-            ItemREST.type_img,
-            ItemREST.type_scn,
-            ItemREST.type_anim,
-            ItemREST.type_file,
-        ]
+        return self.type in ItemREST.file_types
 
     def set_payload_none(self):
         self.type = ItemREST.type_none
@@ -1353,6 +1352,14 @@ class ItemREST(BaseRESTObject):
         return value
 
     def set_payload_image(self, img):
+        if isinstance(img, str):
+            # A file path: check it like the other file setters, then read it.
+            self.validate_file(img, "image file", list(IMAGE_EXTENSIONS))
+            if img.lower().endswith(".png"):
+                with open(img, "rb") as handle:
+                    img = handle.read()
+            else:
+                img = report_utils.PIL_image_to_data(img)["file_data"]
         if _is_qimage_input(img):  # pragma: no cover
             if not _load_qt():
                 raise TypeError("QImage payloads require Qt image support to be available.")
@@ -1493,7 +1500,7 @@ class ItemREST(BaseRESTObject):
 
     def set_payload_animation(self, mp4_filename):
         # filename is required to be UTF8, but the low-level I/O may not take UTF-8
-        self.validate_file(mp4_filename, "animation file", ["mp4"])
+        self.validate_file(mp4_filename, "animation file", list(ANIMATION_EXTENSIONS))
         self.type = ItemREST.type_anim
         self.fileobj = open(mp4_filename, "rb")
         self.fileurl = mp4_filename
@@ -1507,11 +1514,7 @@ class ItemREST(BaseRESTObject):
 
     def set_payload_scene(self, filename):
         # filename is required to be UTF8, but the low-level I/O may not take UTF-8
-        self.validate_file(
-            filename,
-            "scene file",
-            ["stl", "ply", "csf", "avz", "scdoc", "scdocx", "dsco", "glb", "obj"],
-        )
+        self.validate_file(filename, "scene file", list(SCENE_EXTENSIONS))
         self.type = ItemREST.type_scn
         self.fileobj = open(filename, "rb")
         self.fileurl = filename

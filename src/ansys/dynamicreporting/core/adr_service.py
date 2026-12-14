@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -28,7 +28,7 @@ Module for creating an Ansys Dynamic Reporting Service instance.
 Examples::
 
     import ansys.dynamicreporting.core as adr
-    adr_service = adr.Service(ansys_installation = r'C:\\Program Files\\ANSYS Inc\\v232')
+    adr_service = adr.Service(ansys_installation = r'C:\\Program Files\\ANSYS Inc\\v261')
     ret = adr_service.connect()
     my_img = adr_service.create_item()
     my_img.item_image = 'Image_to_push_on_report'
@@ -41,6 +41,7 @@ import os
 import shutil
 import tempfile
 import time
+from pathlib import Path
 
 try:
     from IPython.display import IFrame
@@ -50,7 +51,6 @@ except ImportError:  # pragma: no cover
 import warnings
 import webbrowser
 
-from ansys.dynamicreporting.core.utils import exceptions as adr_utils_exceptions
 from ansys.dynamicreporting.core.utils import report_objects, report_remote_server, report_utils
 
 from .adr_item import Item
@@ -65,10 +65,12 @@ from .exceptions import (
     CannotCreateDatabaseError,
     ConnectionToServiceError,
     DatabaseDirNotProvidedError,
+    JSONImportError,
     MissingReportError,
     MissingSession,
     NotValidServer,
     StartingServiceError,
+    UnsupportedServerVersionError,
 )
 
 
@@ -81,10 +83,10 @@ class Service:
     ----------
     ansys_version : int, optional
         Three-digit format for a locally installed Ansys version.
-        For example, ``232`` for Ansys 2023 R2. The default is ``None``.
+        For example, ``261`` for Ansys 2026 R1. The default is ``None``.
     docker_image : str, optional
         Docker image to use if you do not have a local Ansys installation.
-        The default is ``"ghcr.io/ansys-internal/nexus"``.
+        This value is required when ``ansys_installation="docker"``.
     data_directory : str, optional
         Path to the directory for storing temporary information from the Docker image.
         The default is creating a new directory inside the OS
@@ -97,18 +99,26 @@ class Service:
     port : int, optional
         Port to run the Ansys Dynamic Reporting service on. The default is ``8000``.
     logfile : str, optional
-        File to write logs to. The default is ``None``. Acceptable values are
-        filenames or ``stdout`` for standard output.
+        Deprecated alias for ``log_output``.
     ansys_installation : str, optional
         Path to the directory where Ansys is installed locally. If Ansys is not
         installed locally but is to be run in a Docker image, set the
-        value for this paraemter to ``"docker"``.
+        value for this parameter to ``"docker"``.
+    log_output : str or os.PathLike, optional
+        File path or ``"stdout"`` for ADR logs. The default is ``None``, which
+        adds no output handler.
+    log_level : int or str, optional
+        Level for the shared ADR logger. The default is ``None``, which leaves
+        the caller's logging level unchanged.
 
 
     Raises
     ------
     DatabaseDirNotProvidedError
         The ``"db_directory"`` argument has not been provided when using a Docker image.
+    ValueError
+        The ``"docker_image"`` argument has not been provided when
+        ``ansys_installation="docker"``.
     CannotCreateDatabaseError
         Can not create the ``"db_directory"`` when using a Docker image.
     InvalidAnsysPath
@@ -125,7 +135,7 @@ class Service:
     set to ``"mypsw"`` using a local Ansys installation::
 
         import ansys.dynamicreporting.core as adr
-        installation_dir = r'C:\\Program Files\\ANSYS Inc\\v232'
+        installation_dir = r'C:\\Program Files\\ANSYS Inc\\v261'
         adr_service = adr.Service(ansys_installation = installation_dir)
         ret = adr_service.connect(url = "http://localhost:8010", username = "admin", password = "mypsw")
     """
@@ -139,6 +149,9 @@ class Service:
         port: int = DOCKER_DEFAULT_PORT,
         logfile: str = None,
         ansys_installation: str | None = None,
+        *,
+        log_output: str | os.PathLike[str] | None = None,
+        log_level: int | str | None = None,
     ) -> None:
         """
         Initialize an Ansys Dynamic Reporting object.
@@ -147,16 +160,14 @@ class Service:
         ----------
         ansys_installation : str, optional
             Location of the Ansys installation, including the version directory.
-            For example, r'C:\\Program Files\\ANSYS Inc\\v232'. The default is
+            For example, r'C:\\Program Files\\ANSYS Inc\\v261'. The default is
             ``None``. This parameter is needed only if the Service instance is
             to launch a dynamic Reporting service. It is not needed if connecting
             to an existing service. If there is no local Ansys installation and
             a Docker image is to be used instead, enter ``"docker"``.
         docker_image : str, optional
-            Location of the Docker image for Ansys Dynamic Reporting. The default
-            is ghcr.io/ansys-internal/nexus. This parameter is used only if the
-            value for the ``ansys_installation`` parameter is set to ``"docker"``.
-            Default:
+            Location of the Docker image for Ansys Dynamic Reporting. This
+            parameter is required when ``ansys_installation="docker"``.
         data_directory: str, optional
             Directory where Docker is to store temporary copy of files. The
             default is ``None``, in which case ``TMP_DIR`` is used. This parameter
@@ -168,14 +179,22 @@ class Service:
             Service port number. The default is ``DOCKER_DEFAULT_PORT``, in which
             case ``8000`` is used.
         logfile: str, optional
-            Location for the log file. The default is None.
-            If this parameter is set to ``stdout``, the output will be printed
-            to stdout.
+            Deprecated alias for ``log_output``.
+        log_output : str or os.PathLike, optional
+            File path or ``"stdout"`` for ADR logs. The default is ``None``,
+            which adds no output handler.
+        log_level : int or str, optional
+            Level for the shared ADR logger. The default is ``None``, which
+            leaves the caller's logging level unchanged.
         """
         self.serverobj = None
         self._session_guid = ""
         self._url = None
-        self.logger = get_logger(logfile)
+        self.logger = get_logger(
+            logfile,
+            log_output=log_output,
+            log_level=log_level,
+        )
         self._data_directory = None
         self._db_directory = db_directory
         self._delete_db = False
@@ -243,16 +262,22 @@ class Service:
                 self.logger.error(f"Error starting the Docker Container.\n{str(e)}\n")
                 raise e
 
-            self._ansys_installation, self._ansys_version = (ansys_installation, ansys_version)
+            self._ansys_installation = ansys_installation
+            self._ansys_version = self._docker_launcher.ansys_version() or ansys_version
+            compatibility_warning = get_compatibility_warning_for_install_version(
+                self._ansys_version
+            )
+            if compatibility_warning:
+                warnings.warn(compatibility_warning, UserWarning, stacklevel=2)
 
         else:  # pragma: no cover
-            # local installation
-            install_resolution = resolve_install_info(
+            # Local ADR product root.
+            resolved_install = resolve_install_info(
                 ansys_installation=ansys_installation, ansys_version=ansys_version
             )
             self._ansys_installation, self._ansys_version = (
-                install_resolution.install_dir,
-                install_resolution.version,
+                resolved_install.install_dir,
+                resolved_install.version,
             )
             # Run the compatibility check only after the traditional install
             # probing succeeds so unsupported releases warn without changing the
@@ -311,6 +336,8 @@ class Service:
         ------
         NotValidServer
             The current Service doesn not have a valid server associated to it.
+        UnsupportedServerVersionError
+            The connected server reports an unsupported, missing, or malformed Ansys version.
 
 
         Examples
@@ -318,7 +345,7 @@ class Service:
         ::
 
             import ansys.dynamicreporting.core as adr
-            adr_service = adr.Service(ansys_installation = r'C:\\Program Files\\ANSYS Inc\\v232')
+            adr_service = adr.Service(ansys_installation = r'C:\\Program Files\\ANSYS Inc\\v261')
             ret = adr_service.connect(url="http://localhost:8010", username='admin', password = 'mypsw')
         """
         if self._url is not None:  # pragma: no cover
@@ -329,6 +356,8 @@ class Service:
         )
         try:
             self.serverobj.validate()
+        except UnsupportedServerVersionError:
+            raise
         except Exception as e:
             self.logger.error(f"Can not validate dynamic reporting server.\nError: {str(e)}")
             raise NotValidServer
@@ -396,13 +425,15 @@ class Service:
             Can not start the ADR service.
         NotValidServer
             Can not validate the current ADR service.
+        UnsupportedServerVersionError
+            The started server reports an unsupported, missing, or malformed Ansys version.
 
         Examples
         --------
         ::
 
             import ansys.dynamicreporting.core as adr
-            installation_dir = r'C:\\Program Files\\ANSYS Inc\\v232'
+            installation_dir = r'C:\\Program Files\\ANSYS Inc\\v261'
             adr_service = adr.Service(ansys_installation = installation_dir,
             db_directory = r'D:\\tmp\\new_db', port = 8020)
             session_guid = adr_service.start()
@@ -520,6 +551,8 @@ class Service:
 
             try:
                 launched = report_remote_server.launch_local_database_server(None, **launch_kwargs)
+            except UnsupportedServerVersionError:
+                raise
             except Exception as e:
                 self.logger.error(
                     "Error starting the service.\n"
@@ -553,7 +586,7 @@ class Service:
         ::
 
             import ansys.dynamicreporting.core as adr
-            installation_dir = r'C:\\Program Files\\ANSYS Inc\\v232'
+            installation_dir = r'C:\\Program Files\\ANSYS Inc\\v261'
             adr_service = adr.Service(ansys_installation = installation_dir, port = 8020)
             session_guid = adr_service.start(username = 'admin', password = 'mypsw',
             db_directory ='/tmp/dbase')
@@ -659,7 +692,7 @@ class Service:
         ::
 
             import ansys.dynamicreporting.core as adr
-            installation_dir = r'C:\\Program Files\\ANSYS Inc\\v232'
+            installation_dir = r'C:\\Program Files\\ANSYS Inc\\v261'
             adr_service = adr.Service(ansys_installation = installation_dir)
             ret = adr_service.connect()
             my_img = adr_service.create_item()
@@ -718,12 +751,49 @@ class Service:
         ::
 
             import ansys.dynamicreporting.core as adr
-            adr_service = adr.Service(ansys_installation = r'C:\\Program Files\\ANSYS Inc\\v232')
+            adr_service = adr.Service(ansys_installation = r'C:\\Program Files\\ANSYS Inc\\v261')
             ret = adr_service.connect()
             my_img = adr_service.create_item()
         """
         a = Item(service=self, obj_name=str(obj_name), source=source)
         return a
+
+    def import_items_from_json(self, document: str | Path | dict) -> int:
+        """Import report items from a JSON document into the connected service.
+
+        .. note::
+
+           **Beta.** The document format and this API may change in a future
+           release.
+
+        Every item is checked and built first, and nothing is sent unless every
+        item is valid. Relative file paths resolve against the folder that holds
+        the JSON file, or against the current working directory for a dict.
+
+        Parameters
+        ----------
+        document : str, pathlib.Path, or dict
+            Path to the JSON document, or the already-decoded document.
+
+        Returns
+        -------
+        int
+            Number of items created.
+
+        Raises
+        ------
+        InvalidPath
+            If the JSON file is missing or can't be read.
+        JSONImportError
+            If the document or any of its items is invalid, or the items can't
+            be saved. The message lists every problem.
+        ConnectionToServiceError
+            If the service is not connected.
+        """
+        if self.serverobj is None:
+            self.logger.error("Error: no connection to any service")
+            raise ConnectionToServiceError
+        return self.serverobj.import_items_from_json(document, logger=self.logger)
 
     def query(
         self, query_type: str = "Item", filter: str | None = "", item_filter: str | None = ""
@@ -731,7 +801,7 @@ class Service:
         """
         Query the database.
 
-        .. _Query: https://ansyshelp.ansys.com/public/account/secured?returnurl=Views/Secured/corp/v251/en/adr_ug/adr_ug_query_expressions.html
+        .. _Query: https://ansyshelp.ansys.com/public/account/secured?returnurl=Views/Secured/corp/v261/en/adr_ug/adr_ug_query_expressions.html
 
         Parameters
         ----------
@@ -758,7 +828,7 @@ class Service:
         ::
 
             import ansys.dynamicreporting.core as adr
-            adr_service = adr.Service(ansys_installation = r'C:\\Program Files\\ANSYS Inc\\v232')
+            adr_service = adr.Service(ansys_installation = r'C:\\Program Files\\ANSYS Inc\\v261')
             ret = adr_service.connect()
             imgs = adr_service.query(query_type='Item', item_filter='A|i_type|cont|image;')
         """
@@ -823,7 +893,7 @@ class Service:
         ::
 
             import ansys.dynamicreporting.core as adr
-            adr_service = adr.Service(ansys_installation=r'C:\\Program Files\\ANSYS Inc\\v232')
+            adr_service = adr.Service(ansys_installation=r'C:\\Program Files\\ANSYS Inc\\v261')
             adr_service.connect(url='http://localhost:8020')
             all_items = adr_service.query(type='Item')
             adr_service.delete(all_items)
@@ -884,6 +954,7 @@ class Service:
         report_name : str
             Name of the report in the database. The name must be for a top-level report, not a name
             of a subsection within a report.
+            If several top-level reports have this name, the first one found is returned.
 
         Returns
         -------
@@ -902,7 +973,7 @@ class Service:
         ::
 
             import ansys.dynamicreporting.core as adr
-            adr_service = adr.Service(ansys_installation=r'C:\\Program Files\\ANSYS Inc\\v232')
+            adr_service = adr.Service(ansys_installation=r'C:\\Program Files\\ANSYS Inc\\v261')
             adr_service.connect(url='http://localhost:8020')
             my_report = adr_service.get_report(report_name = "Top Level Report')
         """
@@ -948,7 +1019,7 @@ class Service:
         ::
 
             import ansys.dynamicreporting.core as adr
-            adr_service = adr.Service(ansys_installation=r'C:\\Program Files\\ANSYS Inc\\v232')
+            adr_service = adr.Service(ansys_installation=r'C:\\Program Files\\ANSYS Inc\\v261')
             adr_service.connect(url='http://localhost:8020')
             top_reports = adr_service.get_list_reports()
         """
@@ -973,6 +1044,8 @@ class Service:
         """
         Load templates given a JSON-formatted file.
         There will be some interactive inputs if required.
+        The root template keeps the name it has in the file, even if a report with that
+        name already exists.
 
         Parameters
         ----------
@@ -983,70 +1056,42 @@ class Service:
         -------
             None.
 
+        Raises
+        ------
+        JSONImportError
+            If the file is not valid JSON or does not hold a valid template tree, or
+            creating or uploading a template fails. The error is also logged.
+
         Examples
         --------
         ::
 
             import ansys.dynamicreporting.core as adr
 
-            adr_service = adr.Service(ansys_installation=r'C:\\Program Files\\ANSYS Inc\\v232')
+            adr_service = adr.Service(ansys_installation=r'C:\\Program Files\\ANSYS Inc\\v261')
             adr_service.connect(url='http://localhost:8020', username = "admin", password = "mypassword")
             adr_service.load_templates(r'C:\\tmp\\my_json_file.json')
         """
         try:
             with open(json_file_path, encoding="utf-8") as file:
                 templates_json = json.load(file)
-        except json.JSONDecodeError as je:
+        except ValueError as exc:
             self.logger.error(
                 "The loaded JSON file does not have a correct JSON format!\n"
-                f"Please check your JSON file path.\nError details: {je}"
+                f"Please check your JSON file path.\nError details: {exc}"
             )
-            return
-
-        # Address root name conflict
-        # 1. Find the root
-        for template_attr in templates_json.values():
-            if template_attr["parent"] is None:
-                loaded_root_name = template_attr["name"]
-                root_attr = template_attr
-                break
-
-        # 2. Compare with the existing root template(s)
-        templates = self.serverobj.get_objects(objtype=report_objects.TemplateREST)
-        existing_root_names = set()
-        for template in templates:
-            if template.master:
-                existing_root_names.add(template.name)
-
-        if loaded_root_name in existing_root_names:
-            num_copies = 1
-            for name in existing_root_names:
-                if (
-                    name.startswith(loaded_root_name)
-                    and len(name) > len(loaded_root_name) + 2
-                    and name[len(loaded_root_name) + 1] == "("
-                ):
-                    num_copies += 1
-            renamed_root_name = f"{loaded_root_name} ({num_copies + 1})"
-            self.logger.warning(
-                "The root name in the JSON conflicts with one of the existing templates': "
-                f"'{loaded_root_name}'. In order to proceed, it is automatically renamed to: '{renamed_root_name}'"
-            )
-            root_attr["name"] = renamed_root_name
+            raise JSONImportError(
+                extra_detail=f"{json_file_path} is not valid JSON: {exc}"
+            ) from exc
 
         try:
             self.serverobj.load_templates(templates_json, self.logger)
-        except adr_utils_exceptions.TemplateEditorJSONLoadingError as e:
+        except JSONImportError as e:
             self.logger.error(
                 "The loaded JSON file does not conform to the schema!\nPlease check your JSON file.\n"
                 f"Error details: {e}"
             )
-
-            # Clean up already-put template objects
-            all_templates = self.serverobj.get_objects(objtype=report_objects.TemplateREST)
-            for template in all_templates:
-                if template.name == loaded_root_name:
-                    self.serverobj.del_objects(template)
+            raise
 
     def __checkport__(self):
         """

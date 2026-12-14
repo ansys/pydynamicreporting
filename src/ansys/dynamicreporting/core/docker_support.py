@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -23,7 +23,7 @@
 """
 Docker Support module.
 
-The Docker Support module provides PyDnamicReporting with the ability to start
+The Docker Support module provides PyDynamicReporting with the ability to start
 and stop the Ansys Dynamic Reporting Docker container as well as routines for
 copying files between the host file system and the container's file system.
 

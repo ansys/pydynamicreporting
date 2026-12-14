@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -21,6 +21,7 @@
 # SOFTWARE.
 
 import collections
+from collections.abc import Callable
 import configparser
 import functools
 import hashlib
@@ -41,17 +42,25 @@ import time
 import urllib
 from urllib.parse import urlparse
 import uuid
+import warnings
 
 import requests
 from requests import JSONDecodeError
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from . import exceptions, filelock, report_objects, report_utils
-from ..adr_utils import build_query_url
-from ..common_utils import populate_template
+from .. import common_utils
+from ..adr_utils import build_query_url, table_attr
+from ..common_utils import PDFPageSize, populate_template
+from ..compatibility import DEFAULT_ANSYS_INSTALL_VERSION, validate_supported_server_install_version
 from ..constants import JSON_ATTR_KEYS
-from ..exceptions import ADRException
+from ..exceptions import (
+    ADRException,
+    InvalidAnsysPath,
+    JSONImportError,
+    UnsupportedServerVersionError,
+)
+from . import exceptions, filelock, report_objects, report_utils
 from .encoders import BaseEncoder
 
 QtCore = None
@@ -95,21 +104,32 @@ def run_nexus_utility(args, use_software_gl=False, exec_basis=None, ansys_versio
     # are we on windows
     is_windows = report_utils.enve_arch().startswith("win")
     # is_linux = report_utils.enve_arch().startswith("lin")
-    # Start the work by getting the pathname to the django directory
-    if ansys_version:
-        report_ver = str(ansys_version)
-    else:
-        report_ver = report_utils.ceiversion_nexus_suffix()
-    if exec_basis is None:
-        exec_basis = report_utils.enve_home()
-    rptdir = os.path.join(exec_basis, "nexus" + report_ver, "django")
-    nexus_utility = os.path.join(exec_basis, "nexus" + report_ver, "nexus_utility.py")
+    product_root = exec_basis
+    install_version = ansys_version
+    # export_report_as_pdf reports a missing local installation as OSError.
+    if product_root is None or not install_version:
+        try:
+            resolved_install = common_utils.resolve_install_info(
+                ansys_installation=product_root, ansys_version=install_version
+            )
+            if resolved_install.install_dir is not None:
+                product_root = resolved_install.install_dir
+            if not install_version:
+                install_version = resolved_install.version
+        except InvalidAnsysPath:
+            product_root = None
+            if not install_version:
+                install_version = int(DEFAULT_ANSYS_INSTALL_VERSION)
+    install_version_str = str(install_version)
     # run any DB migrations using Python 3...
-    if ansys_version:
-        app_file = "cpython" + str(ansys_version)
-    else:
-        app_file = "cpython" + report_utils.ceiversion_apex_suffix()
-    app = os.path.join(exec_basis, "bin", app_file)
+    app_file = "cpython" + install_version_str
+    if product_root is None:
+        # Do not search PATH when resolution proves that no install is available.
+        # FileNotFoundError satisfies the OSError contract.
+        raise FileNotFoundError(f"Unable to run '{app_file}': no local ADR installation was found.")
+    django_dir = os.path.join(product_root, "nexus" + install_version_str, "django")
+    nexus_utility = os.path.join(product_root, "nexus" + install_version_str, "nexus_utility.py")
+    app = os.path.join(product_root, "bin", app_file)
     if is_windows:
         app += ".bat"
     # try the absolute name and if failing, assume it is in the PATH
@@ -117,7 +137,10 @@ def run_nexus_utility(args, use_software_gl=False, exec_basis=None, ansys_versio
         app = app_file
     # run nexus_utility.py
     params = dict(
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, cwd=rptdir
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL,
+        cwd=django_dir,
     )
     # Build the command line
     cmd = [app]
@@ -164,17 +187,29 @@ class Server:
         self._magic_token = None
 
         # Keep an http session around for caching and retries
-        self._http_session = requests.Session()
+        self._http_session = self._create_http_session()
+
+    @staticmethod
+    def _create_http_session() -> requests.Session:
+        """Create a requests session configured with ADR's retry policy."""
+        session = requests.Session()
         retry_strategy = Retry(connect=3, backoff_factor=0.5)
         adapter = HTTPAdapter(max_retries=retry_strategy)
-        self._http_session.mount("http://", adapter)
-        self._http_session.mount("https://", adapter)
+        session.mount("http://", adapter)
+        session.mount("https://", adapter)
+        return session
 
     @property
-    def api_version(self):
-        """Read only version var."""
+    def api_version(self) -> float:
+        """Return the validated server API version.
+
+        Raises
+        ------
+        UnsupportedServerVersionError
+            If the server reports a missing, malformed, or unsupported Ansys version.
+        """
         if self._api_version is None:
-            self._api_version = float(self.get_api_version()["version"])
+            self.validate()
         return self._api_version
 
     @property
@@ -297,6 +332,8 @@ class Server:
         if self.cur_servername is None:
             try:
                 self.validate()
+            except UnsupportedServerVersionError:
+                raise
             except Exception as e:
                 logger.debug(f"Warning: {str(e)}")
                 pass
@@ -304,11 +341,21 @@ class Server:
             return self.get_URL()
         return self.cur_servername
 
-    def validate(self):
+    def validate(self) -> float:
+        """Validate the server connection and advertised product compatibility.
+
+        Raises
+        ------
+        UnsupportedServerVersionError
+            If the server reports a missing, malformed, or unsupported Ansys version.
+        """
         server_info = self.get_api_version()
         if "server_name" in server_info:
             self.cur_servername = server_info["server_name"]
-        self._api_version = float(server_info["version"])
+        ansys_version = validate_supported_server_install_version(server_info.get("ansys_version"))
+        api_version = float(server_info["version"])
+        self._api_version = api_version
+        self._ansys_version = ansys_version
         return self._api_version
 
     def stop_server_allowed(self):
@@ -669,8 +716,8 @@ class Server:
             n = 0
             if progress:
                 text = "Scanning datasets..."
-                if progress_qt and _load_qt():
-                    text = QtWidgets.QApplication.translate("nexus", "Scanning datasets...")
+                if progress_qt:
+                    text = "Scanning datasets..."
                 progress.setLabelText(text)
                 progress.setMaximum(nobjs)
                 progress.setValue(n)
@@ -684,8 +731,8 @@ class Server:
             # now the associated sessions
             if progress:
                 text = "Scanning sessions..."
-                if progress_qt and _load_qt():
-                    text = QtWidgets.QApplication.translate("nexus", "Scanning sessions...")
+                if progress_qt:
+                    text = "Scanning sessions..."
                 progress.setLabelText(text)
             for guid in session_set:
                 obj = source.get_object_from_guid(guid, objtype=report_objects.SessionREST)
@@ -698,8 +745,8 @@ class Server:
             # get the selected templates
             if progress:
                 text = "Scanning templates..."
-                if progress_qt and _load_qt():
-                    text = QtWidgets.QApplication.translate("nexus", "Scanning templates...")
+                if progress_qt:
+                    text = "Scanning templates..."
                 progress.setLabelText(text)
             objs = source.get_objects(objtype=report_objects.TemplateREST, query=query)
             # record all of the GUIDs we currently have...
@@ -761,7 +808,7 @@ class Server:
         n = 0
         if progress:
             if progress_qt and _load_qt():
-                s = QtWidgets.QApplication.translate("nexus", "Importing:")
+                s = "Importing:"
                 s += report_utils.from_local_8bit(obj_type)
             else:
                 s = f"Importing: {obj_type}"
@@ -802,14 +849,18 @@ class Server:
     # session and dataset object.  The user may modify these
     # objects and if they do a put on items that reference these
     # objects, they will be automatically pushed as well.
+    def create_session(self, application="Nexus Python API"):
+        session = report_objects.SessionREST()
+        session.application = application
+        session.version = "1.0"
+        session.hostname = platform.node()
+        session.platform = report_utils.enve_arch()
+        return session
+
     def get_default_session(self):
         if not self._default_session:
-            self._default_session = report_objects.SessionREST()
+            self._default_session = self.create_session()
             self._default_session_digest = ""
-            self._default_session.application = "Nexus Python API"
-            self._default_session.version = "1.0"
-            self._default_session.hostname = platform.node()
-            self._default_session.platform = report_utils.enve_arch()
         return self._default_session
 
     def set_default_session(self, session, validate_digest=False):
@@ -913,30 +964,67 @@ class Server:
 
     def _download_report_as_html_bundle(
         self,
-        report_guid,
-        directory_name,
-        query=None,
-        item_filter=None,
-        filename="index.html",
-        no_inline_files=False,
-        ansys_version=None,
-    ):
+        report_guid: str | uuid.UUID,
+        directory_name: str | os.PathLike[str],
+        query: dict[str, object] | None = None,
+        item_filter: str | None = None,
+        filename: str = "index.html",
+        no_inline_files: bool = False,
+        ansys_version: int | str | None = None,
+    ) -> None:
         """Download a standalone HTML bundle for a report-generation request.
 
         This private helper centralizes the remote HTML-download flow used by
         standalone HTML export. Callers are responsible for preparing the final
         query dictionary, including the desired ``print`` target, before
         delegating here.
+
+        Raises
+        ------
+        UnsupportedServerVersionError
+            If the server reports a missing, malformed, or unsupported Ansys version.
         """
         directory_path = os.path.abspath(directory_name)
         from ansys.dynamicreporting.core.utils.report_download_html import ReportDownloadHTML
 
         url = self.build_url_with_query(report_guid, query, item_filter)
-        # Ask the server for the Ansys version number when possible so the downloader rewrites
-        # static asset paths against the same product namespace the report was generated with.
-        resolved_ansys_version = self.get_api_version().get("ansys_version", self._ansys_version)
-        if ansys_version:
-            resolved_ansys_version = ansys_version
+        # Resolve the connected server version once, reusing validation state
+        # when available. Explicit overrides can still proceed if the best-effort
+        # probe fails because some callers already know which namespace they need.
+        try:
+            connected_ansys_version = (
+                self._ansys_version
+                if self._api_version is not None
+                else self.get_api_version().get("ansys_version")
+            )
+        except Exception:
+            if ansys_version is None:
+                raise
+            connected_ansys_version = None
+        resolved_ansys_version = ansys_version
+        if resolved_ansys_version is None:
+            # Ask the server for the Ansys version number when possible so the
+            # downloader rewrites static asset paths against the same product
+            # namespace the report was generated with.
+            resolved_ansys_version = validate_supported_server_install_version(
+                connected_ansys_version
+            )
+            self._ansys_version = resolved_ansys_version
+        else:
+            # Best-effort UX: keep the explicit override as the source of truth,
+            # but warn when the connected server advertises a different asset
+            # namespace.  Ignore probe failures because the override exists to
+            # support cases where /item/api_version/ is unavailable or wrong.
+            if connected_ansys_version is not None and str(connected_ansys_version) != str(
+                resolved_ansys_version
+            ):
+                warning_message = (
+                    f"Explicit HTML export ansys_version {resolved_ansys_version} does not match "
+                    f"connected server version {connected_ansys_version}; continuing with the "
+                    "override."
+                )
+                logger.warning(warning_message)
+                warnings.warn(warning_message, UserWarning, stacklevel=2)
 
         worker = ReportDownloadHTML(
             url=url,
@@ -948,14 +1036,14 @@ class Server:
         worker.download()
 
     def _authenticate_browser_pdf_web_session(self) -> requests.Session | None:
-        """Authenticate the shared requests session for browser-facing report pages."""
+        """Authenticate a cookie-isolated session for browser-facing report pages."""
         credentials = self.get_auth()
         if credentials is None:
             return None
 
         username, passwd = credentials
         login_url = self.build_request_url("/login/")
-        session = self._http_session
+        session = self._create_http_session()
 
         # Browser-facing report pages require a Django session login rather than REST auth.
         init_response = session.get(login_url)
@@ -979,10 +1067,10 @@ class Server:
         """Return Playwright cookie objects for authenticated browser-report access.
 
         ADR's report-display pages are browser-facing Django views, not REST API
-        endpoints. This helper logs the shared ``requests.Session`` into that web
+        endpoints. This helper logs an isolated ``requests.Session`` into that web
         experience and converts the resulting cookies into Playwright's cookie
         format so the live browser-PDF path reuses the same authenticated web
-        session without changing the older shared request helper contracts.
+        session without polluting the shared REST session's cookie jar.
         """
         # Anonymous server objects have no login state to mirror into Chromium, so the
         # remote renderer should open the report without seeded browser cookies.
@@ -1045,14 +1133,21 @@ class Server:
 
     def export_report_as_html(
         self,
-        report_guid,
-        directory_name,
-        query=None,
-        item_filter=None,
-        filename="index.html",
-        no_inline_files=False,
-        ansys_version=None,
-    ):
+        report_guid: str | uuid.UUID,
+        directory_name: str | os.PathLike[str],
+        query: dict[str, object] | None = None,
+        item_filter: str | None = None,
+        filename: str = "index.html",
+        no_inline_files: bool = False,
+        ansys_version: int | str | None = None,
+    ) -> None:
+        """Export a report as a standalone HTML bundle.
+
+        Raises
+        ------
+        UnsupportedServerVersionError
+            If the server reports a missing, malformed, or unsupported Ansys version.
+        """
         html_query = dict(query or {})
         html_query["print"] = "html"
         self._download_report_as_html_bundle(
@@ -1074,6 +1169,9 @@ class Server:
         item_filter=None,
         landscape=False,
         margins=None,
+        page_size=PDFPageSize.A3,
+        width=None,
+        height=None,
         # Mirrors _BasePlaywrightPDFRenderer._DEFAULT_RENDER_TIMEOUT; kept as a literal so importing
         # this module does not eagerly import the Playwright renderer module (and Playwright with it).
         render_timeout=30.0,
@@ -1108,6 +1206,13 @@ class Server:
             PDF margin lengths expressed as strings using unitless pixels or the ``px``,
             ``in``, ``cm``, or ``mm`` units (for example ``"10mm"`` or ``"0.5in"``).
             Keys can include ``top``, ``right``, ``bottom``, and ``left``.
+        page_size : PDFPageSize or None, optional
+            Fixed PDF page format. Default is ``PDFPageSize.A3``. A fixed format takes
+            precedence over ``width`` and ``height``. Set to ``None`` to use custom dimensions.
+        width : str or float, optional
+            Custom page width used with ``height`` when ``page_size`` is ``None``.
+        height : str or float, optional
+            Custom page height used with ``width`` when ``page_size`` is ``None``.
         render_timeout : float, optional
             The maximum time in seconds to wait for the report to render in the headless browser before
             timing out. Default is 30 seconds.
@@ -1137,11 +1242,16 @@ class Server:
             report_url = self.build_url_with_query(report_guid, browser_query, item_filter)
             browser_auth_cookies = self._get_browser_auth_cookies()
 
+            # The remote layer supplies navigation and authentication only;
+            # the shared renderer owns page-geometry validation and pagination.
             renderer = _ReportURLPlaywrightPDFRenderer(
                 url=report_url,
                 auth_cookies=browser_auth_cookies,
                 landscape=landscape,
                 margins=margins,
+                page_size=page_size,
+                width=width,
+                height=height,
                 render_timeout=render_timeout,
                 ansys_installation=ansys_installation,
                 ansys_version=ansys_version,
@@ -1284,40 +1394,107 @@ class Server:
         ------
         FileNotFoundError
             If the given file_path does not exist.
+        JSONImportError
+            If the file is not valid JSON or does not hold a valid template tree, or
+            creating or saving a template fails. The original error is chained as
+            ``__cause__``.
         """
         if not Path(file_path).exists():
             raise FileNotFoundError(f"The file '{file_path}' does not exist.")
 
-        with open(file_path, encoding="utf-8") as f:
-            templates_json = json.load(f)
+        try:
+            with open(file_path, encoding="utf-8") as f:
+                templates_json = json.load(f)
+        except ValueError as exc:
+            raise JSONImportError(extra_detail=f"{file_path} is not valid JSON: {exc}") from exc
 
         self.load_templates(templates_json)
 
-    def load_templates(self, templates: dict, logger=None):
+    def load_templates(self, templates: dict, logger: logging.Logger | None = None) -> None:
         """
         Load templates from a Python dict.
+
+        All templates are built before any is uploaded. If the upload fails, the
+        templates it already created are removed.
 
         Parameters
         ----------
         templates : dict
             A dictionary containing the templates to load. Ideally, it is supposed to be converted from JSON.
-        """
-        for template_id_str, template_attr in templates.items():
-            if template_attr["parent"] is None:
-                root_id_str = template_id_str
-                break
+        logger : logging.Logger, optional
+            Logger for warnings. The package logger is used when it is ``None``.
 
-        root_attr = templates[root_id_str]
-        root_template = self._populate_template(root_id_str, root_attr, None, logger)
-        self.put_objects(root_template)
-        self._build_templates_from_parent(root_id_str, root_template, templates, logger)
+        Raises
+        ------
+        JSONImportError
+            If the mapping is not a valid template tree, creating or saving a template
+            fails, or the server rejects the upload. The original error is chained as
+            ``__cause__``.
+        """
+        # Fall back to the package logger, so warnings are never silently dropped.
+        logger = logger or logging.getLogger("ansys.dynamicreporting.core")
+        try:
+            root_id_str = common_utils.validate_template_tree(templates, logger)
+            root_template = self._populate_template(
+                root_id_str, templates[root_id_str], None, logger
+            )
+            # Build every template before uploading, so a bad value uploads nothing.
+            to_push = [root_template]
+            self._build_templates_from_parent(
+                root_id_str, root_template, templates, to_push, logger
+            )
+            try:
+                status = self.put_objects(to_push)
+            except Exception:
+                self._remove_imported(to_push, logger)
+                raise
+            if status != requests.codes.ok:
+                # Read before the cleanup, which can overwrite _last_error.
+                error = self._last_error
+                self._remove_imported(to_push, logger)
+                raise JSONImportError(
+                    extra_detail=f"the server rejected the import (HTTP {status}): {error}"
+                )
+        except JSONImportError:
+            raise
+        except Exception as exc:
+            logger.exception("The JSON import failed.")
+            raise JSONImportError(extra_detail=str(exc)) from exc
+
+    def _create_import_template(
+        self,
+        name: str,
+        parent: report_objects.TemplateREST | None,
+        report_type: str,
+    ) -> report_objects.TemplateREST:
+        """Create a template for an import, linking it only to its parent.
+
+        ``create_template`` also lists the new template in ``parent.children``. The
+        server rejects a parent that lists children it does not have yet, and it builds
+        each parent's children list itself as the children are saved.
+        """
+        template = self.create_template(name=name, report_type=report_type)
+        if parent is not None:
+            template.parent = parent.guid
+        return template
 
     def _populate_template(self, id_str, attr, parent_template, logger=None):
-        return populate_template(id_str, attr, parent_template, self.create_template, logger)
+        return populate_template(
+            id_str, attr, parent_template, self._create_import_template, logger
+        )
 
     def _build_templates_from_parent(
-        self, parent_id_str, parent_template, templates_json, logger=None
-    ):
+        self,
+        parent_id_str: str,
+        parent_template: report_objects.TemplateREST,
+        templates_json: dict,
+        built: list[report_objects.TemplateREST],
+        logger: logging.Logger | None = None,
+    ) -> None:
+        """Build the child templates of ``parent_id_str`` locally and append them to ``built``.
+
+        Parents always come before their children in ``built``.
+        """
         children_id_strs = templates_json[parent_id_str]["children"]
         if not children_id_strs:
             return
@@ -1330,10 +1507,141 @@ class Server:
             )
             child_templates.append(child_template)
 
-        self.put_objects(child_templates)
+        built.extend(child_templates)
 
-        for child_id_str in children_id_strs:
-            self._build_templates_from_parent(child_id_str, child_template, templates_json, logger)
+        for child_id_str, child_template in zip(children_id_strs, child_templates):
+            self._build_templates_from_parent(
+                child_id_str, child_template, templates_json, built, logger
+            )
+
+    _IMPORT_PAYLOAD_SETTERS: dict[str, Callable[[report_objects.ItemREST, object], None]] = {
+        report_objects.ItemREST.type_str: report_objects.ItemREST.set_payload_string,
+        report_objects.ItemREST.type_html: report_objects.ItemREST.set_payload_html,
+        report_objects.ItemREST.type_tbl: report_objects.ItemREST.set_payload_table,
+        report_objects.ItemREST.type_tree: report_objects.ItemREST.set_payload_tree,
+        report_objects.ItemREST.type_img: report_objects.ItemREST.set_payload_image,
+        report_objects.ItemREST.type_anim: report_objects.ItemREST.set_payload_animation,
+        report_objects.ItemREST.type_scn: report_objects.ItemREST.set_payload_scene,
+        report_objects.ItemREST.type_file: report_objects.ItemREST.set_payload_file,
+    }
+    """Item type to the :class:`report_objects.ItemREST` payload setter.
+
+    Its keys are the item types the JSON import accepts in service mode.
+    """
+
+    def import_items_from_json(
+        self, document: str | Path | dict, *, logger: logging.Logger | None = None
+    ) -> int:
+        """Import report items from a JSON document into this server.
+
+        Backs :meth:`ansys.dynamicreporting.core.Service.import_items_from_json`,
+        which documents the format, the return value and the errors.
+
+        Parameters
+        ----------
+        document : str, pathlib.Path, or dict
+            Path to the JSON document, or the already-decoded document.
+        logger : logging.Logger, optional
+            Logger for warnings. The package logger is used when it is ``None``.
+
+        Returns
+        -------
+        int
+            Number of items created.
+        """
+        # Imported here so that importing the package doesn't load the import code.
+        from .json_item_import import build_items, load_document
+
+        # Fall back to the package logger, so warnings are never silently dropped.
+        logger = logger or logging.getLogger("ansys.dynamicreporting.core")
+        application, raw_items, base_dir = load_document(document, logger)
+        if not raw_items:
+            return 0
+        in_progress = []
+        try:
+            if application is None:
+                session = self.get_default_session()
+            else:
+                session = self.create_session(application=application)
+
+            def build(item_type, fields, attrs):
+                rest_item = self.create_item()
+                # Set directly: create_item() skips empty values, which would break
+                # parity with serverless.
+                rest_item.name = fields["name"]
+                rest_item.source = fields["source"]
+                rest_item.sequence = fields.get("sequence", 0)
+                rest_item.set_tags(fields.get("tags", ""))
+                rest_item.session = session.guid
+                payload = fields["content"]
+                if isinstance(payload, dict):
+                    # Copy, so the setter doesn't change the caller's document.
+                    # ItemREST keeps extra attributes, such as table settings,
+                    # inside the payload.
+                    payload = {**payload, **attrs}
+                # File setters open the payload file and leave it open for the upload.
+                # Track the item first, so its file is still closed if the setter
+                # fails after opening it.
+                in_progress.append(rest_item)
+                payload_setter = self._IMPORT_PAYLOAD_SETTERS[item_type]
+                payload_setter(rest_item, payload)
+                return rest_item
+
+            items = build_items(
+                raw_items,
+                build,
+                item_types=self._IMPORT_PAYLOAD_SETTERS.keys(),
+                file_types=report_objects.ItemREST.file_types,
+                extra_attrs={report_objects.ItemREST.type_tbl: table_attr + ("rowlbls", "collbls")},
+                base_dir=base_dir,
+                logger=logger,
+            )
+            # A new session goes first, so the items can point to it.
+            to_push = items if application is None else [session, *items]
+            try:
+                status = self.put_objects(to_push)
+            except Exception:
+                self._remove_imported(to_push, logger)
+                raise
+            if status != requests.codes.ok:
+                # Read before the cleanup, which can overwrite _last_error.
+                error = self._last_error
+                self._remove_imported(to_push, logger)
+                raise JSONImportError(
+                    extra_detail=f"the server rejected the import (HTTP {status}): {error}"
+                )
+        except JSONImportError:
+            raise
+        except Exception as exc:
+            logger.exception("The JSON import failed.")
+            raise JSONImportError(extra_detail=str(exc)) from exc
+        finally:
+            for rest_item in in_progress:
+                if rest_item.fileobj is not None:
+                    rest_item.fileobj.close()
+        return len(items)
+
+    def _remove_imported(self, objects: list, logger: logging.Logger) -> None:
+        """Best-effort removal of a failed JSON import. Logs a warning for each failure.
+
+        Objects are removed in reverse push order, so items go before the session
+        they point to.
+        """
+        for obj in reversed(objects):
+            # One object at a time: del_objects reports only the last failure of a batch.
+            try:
+                status = self.del_objects([obj])
+            except Exception as exc:
+                # Never let a cleanup error hide the error that caused the cleanup.
+                status = exc
+            # 404 means the object never reached the server, which needs no cleanup.
+            if status not in (requests.codes.ok, requests.codes.not_found):
+                logger.warning(
+                    "Could not remove %s %s from the partial import: %s",
+                    type(obj).__name__,
+                    obj.guid,
+                    status,
+                )
 
     def _build_template_data(self, guid, templates_data, templates, template_guid_id_map):
         curr_template = None
@@ -1380,12 +1688,22 @@ def create_new_local_database(
     exec_basis=None,
     ansys_version=None,
 ):
-    """Create a new, empty sqlite database  If parent is not None, a QtGui will be
-    used."""
+    """
+    Create a new, empty sqlite database  If parent is not None, a QtGui will be
+    used.
+
+    :param parent:  If using Qt, this is the parent to all Qt dialogs.  In non-Qt cases, None should be passed.
+    :param str directory: The database directory to create.
+    :param dict return_info: If set to a dictionary, will return the 'directory' of the created database.
+    :param bool run_local: If True, create the database directly in-process by running Django migrations and seeding the default user/group. If False, invoke ``nexus_utility create_new_database`` in a separate process.
+    :param bool raise_exception: If True, the function will raise exceptions on errors instead of returning False
+    :param str exec_basis: path to the ADR installation to use.
+    :param ansys_version int: version corresponding to the installation.
+
+    :return bool: True on success and False on failure.
+    """
     if parent and _load_qt():  # pragma: no cover
-        title = QtWidgets.QApplication.translate(
-            "nexus", "Select an empty folder to create the database in"
-        )
+        title = "Select an empty folder to create the database in"
         fn = QtWidgets.QFileDialog.getExistingDirectory(parent, title, directory)
         if len(fn) == 0:
             return False
@@ -1400,13 +1718,10 @@ def create_new_local_database(
     except OSError as e:
         if not os.path.isdir(db_dir):
             if parent and _load_qt():  # pragma: no cover
-                msg = QtWidgets.QApplication.translate(
-                    "nexus", "The selected directory could not be accessed."
-                )
                 QtWidgets.QMessageBox.critical(
                     parent,
-                    QtWidgets.QApplication.translate("nexus", "Invalid database location"),
-                    msg,
+                    "Invalid database location",
+                    "The selected directory could not be accessed.",
                 )
 
             if raise_exception:
@@ -1421,12 +1736,8 @@ def create_new_local_database(
         os.path.join(db_dir, "db.sqlite3")
     ):
         if parent and _load_qt():
-            msg = QtWidgets.QApplication.translate(
-                "nexus", "The selected directory already appears to have a database in it."
-            )
-            QtWidgets.QMessageBox.critical(
-                parent, QtWidgets.QApplication.translate("nexus", "Invalid database location"), msg
-            )
+            msg = "The selected directory already appears to have a database in it."
+            QtWidgets.QMessageBox.critical(parent, "Invalid database location", msg)
 
         if raise_exception:
             raise exceptions.DBExistsError(
@@ -1449,9 +1760,15 @@ def create_new_local_database(
             if len(secret_key):
                 f.write(secret_key)
             f.close()
-            srcdir = os.path.join(
-                report_utils.enve_home(), "nexus" + report_utils.ceiversion_nexus_suffix(), "django"
-            )
+            if exec_basis and ansys_version:
+                # A complete explicit pair fully specifies the Django layout.
+                django_dir = os.path.join(exec_basis, f"nexus{int(ansys_version)}", "django")
+            else:
+                django_dir = str(
+                    common_utils._resolve_validated_django_dir(
+                        ansys_installation=exec_basis, ansys_version=ansys_version
+                    )
+                )
             # In Python 3, we use the migration command to build the new database file and add the 'nexus'
             # superuser programmatically.  We Also stamp the current csf version into the media directory.
             os.environ["CEI_NEXUS_SECRET_KEY"] = secret_key
@@ -1461,8 +1778,8 @@ def create_new_local_database(
             os.environ["CEI_NEXUS_SERVE_STATIC_FILES"] = "1"
             os.environ["DJANGO_SETTINGS_MODULE"] = "ceireports.settings"
             # make it possible to import ceireports.settings
-            if srcdir not in sys.path:
-                sys.path.append(srcdir)
+            if django_dir not in sys.path:
+                sys.path.append(django_dir)
             error = False
             if parent and _load_qt():
                 QtWidgets.QApplication.setOverrideCursor(QtGui.QCursor(QtCore.Qt.WaitCursor))
@@ -1509,10 +1826,11 @@ def create_new_local_database(
             # as normal. From 241 on, the database path is expected to be encoded. So
             # a version check is needed to decide if we should encode db_dir or not.
             if ansys_version:
-                report_ver = int(ansys_version)
+                install_version = int(ansys_version)
             else:
-                report_ver = int(report_utils.ceiversion_nexus_suffix())
-            if report_ver > 240:
+                resolved_install = common_utils.resolve_install_info(ansys_installation=exec_basis)
+                install_version = resolved_install.version
+            if install_version > 240:
                 db_dir_encoded = report_utils.encode_url(db_dir)
             else:
                 db_dir_encoded = db_dir
@@ -1524,12 +1842,10 @@ def create_new_local_database(
 
     except Exception as e:
         if parent and _load_qt():
-            msg = QtWidgets.QApplication.translate(
-                "nexus", "The creation of a new, local database failed with the error:"
-            )
+            msg = "The creation of a new, local database failed with the error:"
             QtWidgets.QMessageBox.critical(
                 parent,
-                QtWidgets.QApplication.translate("nexus", "Database creation failed"),
+                "Database creation failed",
                 msg + str(e),
             )
 
@@ -1545,12 +1861,10 @@ def create_new_local_database(
         return True
 
     if parent and _load_qt():
-        msg = QtWidgets.QApplication.translate(
-            "nexus", "A new Nexus database has been created in the folder:"
-        )
+        msg = "A new Nexus database has been created in the folder:"
         QtWidgets.QMessageBox.information(
             parent,
-            QtWidgets.QApplication.translate("nexus", "Database creation successful"),
+            "Database creation successful",
             msg + str(db_dir),
         )
     return True
@@ -1630,7 +1944,7 @@ def validate_local_db_version(db_dir, version_max=None, version_min=None):
     if version_min is None:
         version_min = -1.0
     if version_max is None:
-        version_max = float(report_utils.ceiversion_nexus_suffix()) / 10.0  # 201 -> 20.1
+        version_max = common_utils.resolve_install_info().version / 10.0
     version_file = os.path.join(os.path.abspath(db_dir), "media", "csf_conversion_version")
     if not os.path.isfile(version_file):
         return True
@@ -1826,10 +2140,10 @@ def launch_local_database_server(
         if no_directory_prompt:
             db_dir = os.path.abspath(directory)
         else:
-            f = QtWidgets.QApplication.translate("nexus", "Nexus database (db.sqlite3)")
+            f = "Nexus database (db.sqlite3)"
             fn = QtWidgets.QFileDialog.getOpenFileName(
                 parent,
-                QtWidgets.QApplication.translate("nexus", "Select the database file"),
+                "Select the database file",
                 directory,
                 f,
                 f,
@@ -1843,12 +2157,8 @@ def launch_local_database_server(
 
         # we expect to see: 'manage.py' and 'media' in this folder
         if not validate_local_db(db_dir):
-            msg = QtWidgets.QApplication.translate(
-                "nexus", "The selected database file does not appear to be a valid database."
-            )
-            QtWidgets.QMessageBox.critical(
-                parent, QtWidgets.QApplication.translate("nexus", "Invalid database"), msg
-            )
+            msg = "The selected database file does not appear to be a valid database."
+            QtWidgets.QMessageBox.critical(parent, "Invalid database", msg)
             if local_lock:
                 local_lock.release()
             if raise_exception:
@@ -1859,16 +2169,9 @@ def launch_local_database_server(
 
         # Check the version number of the database
         if not validate_local_db_version(db_dir):
-            msg = QtWidgets.QApplication.translate(
-                "nexus",
-                "The selected database is newer than the version supported by this version of Nexus.",
-            )
-            msg += QtWidgets.QApplication.translate(
-                "nexus", "\nPlease use a more recent version of the software to start this server."
-            )
-            QtWidgets.QMessageBox.critical(
-                parent, QtWidgets.QApplication.translate("nexus", "Newer database detected"), msg
-            )
+            msg = "The selected database is newer than the version supported by this version of Nexus."
+            msg += "\nPlease use a more recent version of the software to start this server."
+            QtWidgets.QMessageBox.critical(parent, "Newer database detected", msg)
             if local_lock:
                 local_lock.release()
             return False
@@ -1876,10 +2179,8 @@ def launch_local_database_server(
         # if in verbose mode, let the user adjust the port number
         if verbose:
             # Pick a port number
-            title = QtWidgets.QApplication.translate("nexus", "Select local Nexus server port")
-            msg = QtWidgets.QApplication.translate(
-                "nexus", "Select the port where the local Nexus server will be launched"
-            )
+            title = "Select local Nexus server port"
+            msg = "Select the port where the local Nexus server will be launched"
             port, ok = QtWidgets.QInputDialog.getInt(parent, title, msg, port, 1024, 65534)
             if not ok:
                 if local_lock:
@@ -1918,19 +2219,20 @@ def launch_local_database_server(
         _ = tmp_server.validate()
         # if we have a valid version number, then do not start a server!!!
         if parent and _load_qt():
-            msg = QtWidgets.QApplication.translate(
-                "nexus",
-                "There appears to be a local Nexus server already running on that port.\nPlease stop that server first or select a different port.",
-            )
-            QtWidgets.QMessageBox.critical(
-                parent, QtWidgets.QApplication.translate("nexus", "Server already running"), msg
-            )
+            msg = "There appears to be a local Nexus server already running on that port.\nPlease stop that server first or select a different port."
+            QtWidgets.QMessageBox.critical(parent, "Server already running", msg)
         if local_lock:
             local_lock.release()
         if raise_exception:
             raise exceptions.ServerPortInUseError(
                 "There appears to be a local Nexus server already running on that port.\nPlease stop that server first or select a different port."
             )
+        return False
+    except UnsupportedServerVersionError:
+        if local_lock:
+            local_lock.release()
+        if raise_exception:
+            raise
         return False
     except Exception as e:
         logger.debug(
@@ -1950,14 +2252,23 @@ def launch_local_database_server(
     # Note: for the time being, we force the django instance count to be one.  This is in line with the older
     # implementation of the API and is needed for things like coverage tests.  We can consider relaxing this
     # in the future.
-    if exec_basis:
-        exename = os.path.join(exec_basis, "bin", "nexus_launcher" + str(ansys_version))
+    product_root = exec_basis
+    install_version = ansys_version
+    install_missing = False
+    if product_root:
+        exename = os.path.join(product_root, "bin", f"nexus_launcher{install_version}")
     else:
-        exename = os.path.join(
-            report_utils.enve_home(),
-            "bin",
-            "nexus_launcher" + report_utils.ceiversion_nexus_suffix(),
-        )
+        # Missing installations must reach the launch error handler so it can
+        # release the file lock and honor raise_exception.
+        resolved_install = common_utils.resolve_install_info(ansys_version=install_version)
+        product_root = resolved_install.install_dir
+        install_version = resolved_install.version
+        if product_root is None:
+            # Use the expected launcher name only in the error message.
+            exename = f"nexus_launcher{install_version}"
+            install_missing = True
+        else:
+            exename = os.path.join(product_root, "bin", f"nexus_launcher{install_version}")
     is_windows = report_utils.enve_arch().startswith("win")
     if is_windows:
         exename += ".bat"
@@ -2003,6 +2314,10 @@ def launch_local_database_server(
 
     # Actually try to launch the server
     try:  # nosec
+        if install_missing:
+            raise FileNotFoundError(
+                f"Unable to run '{exename}': no local ADR installation was found."
+            )
         # Run the launcher to start the server
         # Note: this process only returns if the server is shutdown or there is an error
         monitor_process = subprocess.Popen(command, **params)  # nosec B78 B603
@@ -2010,12 +2325,8 @@ def launch_local_database_server(
         logger.debug(f"Warning: {str(e)}")
         if parent and _load_qt():
             QtWidgets.QApplication.restoreOverrideCursor()
-            msg = QtWidgets.QApplication.translate(
-                "nexus", "Launching a server for the selected local database failed. Error:"
-            )
-            QtWidgets.QMessageBox.critical(
-                parent, QtWidgets.QApplication.translate("nexus", "Unable to launch"), msg + str(e)
-            )
+            msg = "Launching a server for the selected local database failed. Error:"
+            QtWidgets.QMessageBox.critical(parent, "Unable to launch", msg + str(e))
         if local_lock:
             local_lock.release()
         if raise_exception:
@@ -2032,12 +2343,8 @@ def launch_local_database_server(
         if ((time.time() - t0) > server_timeout) or (not monitor_alive):
             if parent and _load_qt():
                 QtWidgets.QApplication.restoreOverrideCursor()
-                msg = QtWidgets.QApplication.translate(
-                    "nexus", "Unable to connect to the launched local Nexus server."
-                )
-                QtWidgets.QMessageBox.critical(
-                    parent, QtWidgets.QApplication.translate("nexus", "Unable to launch"), msg
-                )
+                msg = "Unable to connect to the launched local Nexus server."
+                QtWidgets.QMessageBox.critical(parent, "Unable to launch", msg)
             # If it is still alive, try to tell the monitor to shut down
             if monitor_alive:
                 stop_background_local_server(db_dir, reason="python API")
@@ -2064,9 +2371,18 @@ def launch_local_database_server(
             break
         except exceptions.PermissionDenied:
             stop_background_local_server(db_dir)
+            if local_lock:
+                local_lock.release()
             raise exceptions.ServerConnectionError(
                 "Access to server denied.  Potential username/password error."
             )
+        except UnsupportedServerVersionError:
+            stop_background_local_server(db_dir)
+            if local_lock:
+                local_lock.release()
+            if raise_exception:
+                raise
+            return False
         except Exception as e:
             # we will try again
             logger.debug(
@@ -2078,6 +2394,14 @@ def launch_local_database_server(
     monitor_process.stderr.close()
     monitor_process.stdout.close()
 
+    # On Windows, if terminate_on_python_exit is True, we take care of cleaning up in the atexit handler.
+    # If it is False, a race condition can appear as the garbage collector cleans up in random order.
+    # To prevent a spurious WinError 6 message from the race condition, set the monitor_process.returncode to 0.
+    # This prevents Popen.__del__ from calling _WaitForSingleObject on a potentially-closed handle
+    # during garbage collection finalization. The process still gets cleaned up correctly.
+    if not terminate_on_python_exit:
+        monitor_process.returncode = 0
+
     # Allow another API launch to continue
     if local_lock:
         local_lock.release()
@@ -2086,11 +2410,9 @@ def launch_local_database_server(
         QtWidgets.QApplication.restoreOverrideCursor()
         if verbose:
             hostname = settings.get("server_hostname", "127.0.0.1")
-            msg = QtWidgets.QApplication.translate("nexus", "A new server has been launched at")
+            msg = "A new server has been launched at"
             msg += f" <a href='http://{hostname}:{port}'>http://{hostname}:{port}</a>"
-            QtWidgets.QMessageBox.information(
-                parent, QtWidgets.QApplication.translate("nexus", "Nexus server launched"), msg
-            )
+            QtWidgets.QMessageBox.information(parent, "Nexus server launched", msg)
     # go ahead and assign the connection to any server we were passed
     if connect is not None:
         connect.set_URL(tmp_server.get_URL())

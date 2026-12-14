@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -28,6 +28,7 @@ from PIL import Image as PILImage
 import pytest
 
 from ansys.dynamicreporting.core.exceptions import ADRException
+from ansys.dynamicreporting.core.serverless import ADR
 
 
 @pytest.mark.ado_test
@@ -738,13 +739,72 @@ def test_string_content_empty(adr_serverless):
 
 
 @pytest.mark.ado_test
-def test_table_content_not_numpy(adr_serverless):
+def test_table_content_nested_list(adr_serverless):
+    import numpy as np
+
     from ansys.dynamicreporting.core.serverless import Table
 
-    with pytest.raises(TypeError):
+    table = Table(
+        name="test_table_content_nested_list",
+        content=[[1, 2], [3, 4]],
+        tags="dp=dp227",
+        source="sls-test",
+        session=adr_serverless.session,
+        dataset=adr_serverless.dataset,
+    )
+
+    assert table.content.dtype == np.dtype("f8")
+    np.testing.assert_array_equal(table.content, [[1.0, 2.0], [3.0, 4.0]])
+
+
+@pytest.mark.ado_test
+def test_table_content_dictionary(adr_serverless):
+    import numpy as np
+
+    from ansys.dynamicreporting.core.serverless import Table
+
+    table = Table(
+        name="test_table_content_dictionary",
+        content={
+            "array": [["alpha", "beta"]],
+            "dtype": "|S5",
+        },
+        tags="dp=dp227",
+        source="sls-test",
+        session=adr_serverless.session,
+        dataset=adr_serverless.dataset,
+    )
+
+    assert table.content.dtype == np.dtype("|S5")
+    assert table.content.tolist() == [[b"alpha", b"beta"]]
+
+
+@pytest.mark.ado_test
+def test_table_content_invalid_type(adr_serverless):
+    from ansys.dynamicreporting.core.serverless import Table
+
+    with pytest.raises(TypeError, match="Could not convert table content"):
         Table(
-            name="test_table_content_not_numpy",
+            name="test_table_content_invalid_type",
             content="",
+            tags="dp=dp227",
+            source="sls-test",
+            session=adr_serverless.session,
+            dataset=adr_serverless.dataset,
+        )
+
+
+@pytest.mark.ado_test
+def test_table_content_dictionary_missing_array(adr_serverless):
+    from ansys.dynamicreporting.core.serverless import Table
+
+    with pytest.raises(
+        ValueError,
+        match="Expected table content dictionary to contain an 'array' key",
+    ):
+        Table(
+            name="test_table_content_dictionary_missing_array",
+            content={"dtype": "f8"},
             tags="dp=dp227",
             source="sls-test",
             session=adr_serverless.session,
@@ -1054,17 +1114,35 @@ def test_item_has_file(adr_serverless):
 
 
 @pytest.mark.ado_test
-def test_item_is_enhanced(adr_serverless):
+@pytest.mark.parametrize("filename, enhanced", [("nexus_logo.png", False), ("case.tif", True)])
+def test_item_is_enhanced(adr_serverless, filename, enhanced):
     from ansys.dynamicreporting.core.serverless import Image
 
     # image
     intro_image = Image(
         name="test_item_is_enhanced",
-        content=str(Path(__file__).parent / "test_data" / "nexus_logo.png"),
+        content=str(Path(__file__).parent / "test_data" / filename),
         tags="dp=dp227 section=data",
         source="sls-test",
     )
 
+    assert intro_image.enhanced is enhanced
+
+
+@pytest.mark.ado_test
+def test_image_enhanced_resets_for_a_new_file(adr_serverless: ADR) -> None:
+    from ansys.dynamicreporting.core.serverless import Image
+
+    test_data = Path(__file__).parent / "test_data"
+    intro_image = Image(
+        name="test_image_enhanced_resets_for_a_new_file",
+        content=str(test_data / "case.tif"),
+        tags="dp=dp227 section=data",
+        source="sls-test",
+    )
+    assert intro_image.enhanced is True
+
+    intro_image.content = str(test_data / "nexus_logo.png")
     assert intro_image.enhanced is False
 
 
@@ -1112,10 +1190,11 @@ def test_image_on_disk(adr_serverless):
 
 
 @pytest.mark.ado_test
-def test_image_conversion_to_png(adr_serverless):
+@pytest.mark.parametrize("suffix", [".jpg", ".jpeg", ".JPEG"])
+def test_image_conversion_to_png(adr_serverless, suffix):
     from ansys.dynamicreporting.core.serverless import Image
 
-    with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
         tmp_path = Path(tmp.name)
         img = PILImage.new("RGB", (10, 10), color="red")
         img.save(tmp_path, "JPEG")  # Save as JPEG
@@ -1131,12 +1210,41 @@ def test_image_conversion_to_png(adr_serverless):
         )
         file_path = Path(image_obj.file_path)
         assert (
-            Path(image_obj._file.name).suffix == ".jpg"
+            Path(image_obj._file.name).suffix == suffix
             and file_path.is_file()
             and file_path.suffix == ".png"
         )
     finally:
         tmp_path.unlink(missing_ok=True)
+
+
+@pytest.mark.ado_test
+def test_image_save_converts_32_bit_integer_image_to_clamped_16_bit_png(
+    adr_serverless: ADR, tmp_path: Path
+) -> None:
+    """The public item API persists signed 32-bit input as a clamped 16-bit PNG."""
+    from ansys.dynamicreporting.core.serverless import Image
+
+    source = tmp_path / "integer-image.jpg"
+    with PILImage.new("I", (3, 1)) as image:
+        image.putdata([0, 70000, -5])
+        image.save(source, format="TIFF")
+
+    image_obj = adr_serverless.create_item(
+        Image,
+        name="test_image_save_converts_32_bit_integer_image_to_clamped_16_bit_png",
+        content=str(source),
+    )
+    try:
+        assert isinstance(image_obj, Image)
+        assert image_obj.file_ext == "png"
+        with PILImage.open(image_obj.file_path) as stored:
+            assert stored.format == "PNG"
+            assert stored.mode == "I;16"
+            assert stored.size == (3, 1)
+            assert [stored.getpixel((x, 0)) for x in range(3)] == [0, 65535, 0]
+    finally:
+        image_obj.delete()
 
 
 @pytest.mark.ado_test
@@ -1191,26 +1299,27 @@ def test_image_save_raises_adr_exception(adr_serverless, monkeypatch):
 
 
 @pytest.mark.ado_test
-def test_is_enhanced_fails_on_non_enhanced_tiff(adr_serverless):
+@pytest.mark.parametrize("suffix", [".tif", ".tiff"])
+def test_non_enhanced_tiff_converts_to_png(adr_serverless, tmp_path, suffix):
     from ansys.dynamicreporting.core.serverless import Image
 
-    with tempfile.NamedTemporaryFile(suffix=".tiff", delete=False) as tmp:
-        tmp_path = Path(tmp.name)
-        img = PILImage.new("RGB", (10, 10), color="blue")
-        img.save(tmp_path, format="TIFF")
+    image_path = tmp_path / f"ordinary{suffix}"
+    PILImage.new("RGB", (10, 20), color="blue").save(image_path, format="TIFF")
 
-    try:
-        with pytest.raises(ADRException, match="The enhanced image is empty"):
-            Image.create(
-                name="test_is_enhanced_fails_on_non_enhanced_tiff",
-                content=str(tmp_path),
-                tags="dp=dp227",
-                session=adr_serverless.session,
-                dataset=adr_serverless.dataset,
-                source="sls-test",
-            )
-    finally:
-        tmp_path.unlink(missing_ok=True)
+    image_obj = Image.create(
+        name="test_non_enhanced_tiff_converts_to_png",
+        content=str(image_path),
+        tags="dp=dp227",
+        session=adr_serverless.session,
+        dataset=adr_serverless.dataset,
+        source="sls-test",
+    )
+
+    assert image_obj.enhanced is False
+    assert (image_obj.width, image_obj.height) == (10, 20)
+    with PILImage.open(image_obj.file_path) as stored_image:
+        assert stored_image.format == "PNG"
+        assert stored_image.size == (10, 20)
 
 
 @pytest.mark.ado_test

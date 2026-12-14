@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -20,8 +20,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# serverless
-
+from ..common_utils import PDFPageSize
 from .adr import ADR
 
 # Item-related imports
@@ -61,6 +60,7 @@ from .template import (
 
 __all__ = [
     "ADR",
+    "PDFPageSize",
     "Session",
     "Dataset",
     "Item",

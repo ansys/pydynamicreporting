@@ -291,11 +291,39 @@ Example: Creating a Nested Template Structure
 Loading Templates from a JSON file
 ----------------------------------
 
-You can load a report with multiple templates from an existing JSON file.
+You can load a report with multiple templates from a JSON file, such as one
+written by ``to_json``.
 
 .. code-block:: python
 
     adr.load_templates_from_file("my_report.json")
+
+In the file, each template is stored under a label such as ``Template_0``.
+Labels only link parents and children within the file, and any unique string
+works. They are not stored: every imported template gets a new GUID.
+
+The whole file is checked before anything is saved. It must have exactly one
+root template, every ``parent`` and ``children`` entry must name a template in
+the file, each template must be listed once under its parent, and the tree must
+not contain a cycle. The templates are then saved together: if any of them fails,
+nothing from the file is kept.
+
+Every failure raises ``JSONImportError``, an ``ADRException``. When another error
+caused it, such as an invalid ``sort_selection`` value, that error is available
+as ``__cause__``.
+
+.. code-block:: python
+
+    from ansys.dynamicreporting.core.exceptions import JSONImportError
+
+    try:
+        adr.load_templates_from_file("my_report.json")
+    except JSONImportError as error:
+        print(error, error.__cause__)
+
+``TemplateEditorJSONLoadingError`` from
+``ansys.dynamicreporting.core.utils.exceptions`` is deprecated. Importing it
+returns ``JSONImportError`` and emits a ``DeprecationWarning``.
 
 Rendering Templates
 -------------------
@@ -350,6 +378,21 @@ The ``render_report()`` method:
 - Requires at least one keyword argument to identify the template (e.g., ``name``, ``guid``).
 - Passes the ``context`` and ``item_filter`` to the template's ``render()`` method.
 - Raises ``ADRException`` on failure with descriptive error messages.
+
+To include complete 3D scene payloads in rendered HTML, pass
+``embed_scene_data=True`` to either ``ADR.render_report()`` or
+``Template.render()``:
+
+.. code-block:: python
+
+    html_with_scenes = adr.render_report(
+        name="Serverless Simulation Report",
+        embed_scene_data=True,
+    )
+
+The option defaults to ``False`` because embedded scene payloads can
+substantially increase the HTML size. It applies to these HTML rendering
+methods, not to static HTML or browser-PDF export.
 
 Rendering to PPTX
 -----------------
@@ -426,6 +469,9 @@ Notes on ``export_report_as_html()`` method:
 - The method requires at least one keyword argument (e.g., ``name``, ``guid``) to identify the root
   template of the report to be exported.
 
+Static assets are selected from the ADR installation configured on the
+``ADR`` instance.
+
 Lifecycle Notes
 ---------------
 
@@ -456,6 +502,9 @@ setting filters and parameters, and nesting templates to build complex hierarchi
 Rendering can be done directly via template instances or conveniently through the ADR singleton instance.
 
 - Use ``template.render()`` for HTML output.
+- Use ``adr.render_report_as_browser_pdf()`` or
+  ``adr.export_report_as_browser_pdf()`` for browser-PDF output with ADR 27.1
+  or later.
 - Use ``template.render_pptx()`` or ``adr.render_report_as_pptx()`` for PPTX output.
 - Both rendering paths support passing context and filtering items if applicable.
 - Handle exceptions raised as ``ADRException`` to debug issues.

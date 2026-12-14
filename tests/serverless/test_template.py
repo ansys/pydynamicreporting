@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -21,6 +21,8 @@
 # SOFTWARE.
 
 import json
+import logging
+from pathlib import Path
 import sys
 import types
 from uuid import uuid4
@@ -32,6 +34,7 @@ from ansys.dynamicreporting.core.exceptions import (
     TemplateDoesNotExist,
     TemplateReorderOutOfBounds,
 )
+from ansys.dynamicreporting.core.serverless import ADR
 
 
 @pytest.mark.ado_test
@@ -1173,6 +1176,94 @@ def test_template_render_resets_print_style_after_render(monkeypatch):
     assert FakeTemplateEngine.print_style_calls == ["pdf", None]
 
 
+@pytest.mark.unit
+def test_template_render_returns_error_html_for_native_import_failure(monkeypatch):
+    """HTML rendering should retain native import failures in its error markup."""
+    from datetime import timezone as datetime_timezone
+
+    from ansys.dynamicreporting.core.serverless import template as template_module
+    from ansys.dynamicreporting.core.serverless.template import BasicLayout
+
+    native_error = ImportError("DLL load failed while importing enve: missing dependency")
+
+    class FakeItem:
+        @staticmethod
+        def find(query):
+            return ["item"]
+
+    class FakeTemplateEngine:
+        print_style_calls: list[str | None] = []
+
+        @classmethod
+        def set_print_style(cls, target):
+            cls.print_style_calls.append(target)
+
+        @staticmethod
+        def set_global_context(context):
+            return None
+
+        @staticmethod
+        def start_toc_session():
+            return None
+
+        @staticmethod
+        def end_toc_session():
+            return ""
+
+    class FailingEngine:
+        def render(self, items, context):
+            raise native_error
+
+    class FakeOrmTemplate:
+        def get_engine(self):
+            return FailingEngine()
+
+    data_module = types.ModuleType("data")
+    data_models_module = types.ModuleType("data.models")
+    data_models_module.Item = FakeItem
+    data_module.models = data_models_module
+    reports_module = types.ModuleType("reports")
+    reports_engine_module = types.ModuleType("reports.engine")
+    reports_engine_module.TemplateEngine = FakeTemplateEngine
+    reports_module.engine = reports_engine_module
+    ceireports_module = types.ModuleType("ceireports")
+    ceireports_utils_module = types.ModuleType("ceireports.utils")
+
+    def fake_get_render_error_html(error, target, guid):
+        assert error is native_error
+        assert target == "report"
+        assert guid == "fake-template-guid"
+        return f"render error: {error}"
+
+    ceireports_utils_module.get_render_error_html = fake_get_render_error_html
+    ceireports_module.utils = ceireports_utils_module
+    monkeypatch.setitem(sys.modules, "data", data_module)
+    monkeypatch.setitem(sys.modules, "data.models", data_models_module)
+    monkeypatch.setitem(sys.modules, "reports", reports_module)
+    monkeypatch.setitem(sys.modules, "reports.engine", reports_engine_module)
+    monkeypatch.setitem(sys.modules, "ceireports", ceireports_module)
+    monkeypatch.setitem(sys.modules, "ceireports.utils", ceireports_utils_module)
+    monkeypatch.setattr(
+        template_module,
+        "render_to_string",
+        lambda template_name, context, request: context["HTML"],
+    )
+    monkeypatch.setattr(
+        template_module.timezone,
+        "get_current_timezone",
+        lambda: datetime_timezone.utc,
+    )
+
+    template = object.__new__(BasicLayout)
+    template.guid = "fake-template-guid"
+    template._orm_instance = FakeOrmTemplate()
+
+    rendered_html = template.render(context={"print": "html"})
+
+    assert rendered_html == f"render error: {native_error}"
+    assert FakeTemplateEngine.print_style_calls == ["html", None]
+
+
 @pytest.mark.ado_test
 @pytest.mark.parametrize(
     ("context", "tabs_properties"),
@@ -1281,53 +1372,6 @@ def test_pptx_layout_render_pptx_failure_wraps_exception(adr_serverless, monkeyp
 
     with pytest.raises(ADRException, match="Failed to render PPTX for template"):
         pptx_template.render_pptx()
-
-
-@pytest.mark.ado_test
-def test_render_pdf_success(adr_serverless, monkeypatch):
-    from reports.engine import TemplateEngine
-    import weasyprint
-
-    from ansys.dynamicreporting.core.serverless import BasicLayout
-
-    base_template = adr_serverless.create_template(
-        BasicLayout, name="TestRenderPDFSuccess", parent=None
-    )
-
-    def fake_dispatch_render(self, render_type, items, context):
-        assert render_type == "pdf"
-        # return HTML string (weasyprint expects a string for HTML(...))
-        return "<html><body>mock</body></html>"
-
-    def fake_write_pdf(self):
-        # ensure the final returned value is the expected bytes
-        return b"mock pdf content from engine"
-
-    monkeypatch.setattr(TemplateEngine, "dispatch_render", fake_dispatch_render)
-    monkeypatch.setattr(weasyprint.HTML, "write_pdf", fake_write_pdf)
-
-    pdf_bytes = base_template.render_pdf()
-
-    assert pdf_bytes == b"mock pdf content from engine"
-
-
-@pytest.mark.ado_test
-def test_render_pdf_failure_wraps_exception(adr_serverless, monkeypatch):
-    from reports.engine import TemplateEngine
-
-    from ansys.dynamicreporting.core.serverless import BasicLayout
-
-    base_template = adr_serverless.create_template(
-        BasicLayout, name="TestRenderPDFFailure", parent=None
-    )
-
-    def fake_dispatch_render_fails(self, render_type, items, context):
-        raise ValueError("Simulated engine failure")
-
-    monkeypatch.setattr(TemplateEngine, "dispatch_render", fake_dispatch_render_fails)
-
-    with pytest.raises(ADRException, match="Failed to render PDF for template"):
-        base_template.render_pdf()
 
 
 @pytest.mark.ado_test
@@ -1538,6 +1582,24 @@ def test_to_json(adr_serverless):
         and data["Template_3"]["children"] == []
         and data["Template_3"]["name"] == "D"
     )
+
+
+@pytest.mark.ado_test
+def test_to_json_file_loads_without_extra_key_warnings(
+    adr_serverless: ADR, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A file written by to_json loads back without an "extra keys" warning."""
+    from ansys.dynamicreporting.core.serverless import BasicLayout
+
+    root = adr_serverless.create_template(BasicLayout, name="round_trip_root", parent=None)
+    adr_serverless.create_template(BasicLayout, name="round_trip_child", parent=root)
+    file_path = tmp_path / "round_trip.json"
+    root.to_json(str(file_path))
+
+    with caplog.at_level(logging.WARNING, logger="ansys.dynamicreporting.core"):
+        adr_serverless.load_templates_from_file(file_path)
+
+    assert "extra keys" not in caplog.text
 
 
 @pytest.mark.ado_test

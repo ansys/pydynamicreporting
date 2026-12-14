@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -20,6 +20,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+import json
 from pathlib import Path
 
 import pytest
@@ -32,9 +33,9 @@ from ansys.dynamicreporting.core.compatibility import (
 import ansys.dynamicreporting.core.common_utils as common_utils_module
 from ansys.dynamicreporting.core.common_utils import (
     get_install_info,
-    get_install_version,
+    validate_template_tree,
 )
-from ansys.dynamicreporting.core.exceptions import InvalidAnsysPath
+from ansys.dynamicreporting.core.exceptions import InvalidAnsysPath, JSONImportError
 
 CURRENT_VERSION = int(DEFAULT_ANSYS_VERSION)
 
@@ -45,15 +46,15 @@ def _path_is_never_dir(self) -> bool:
     return False
 
 
-def _missing_default_install_root_factory(tmp_path):
-    """Build a fake default-install resolver that always points at a missing path."""
+def _missing_default_release_root_factory(tmp_path):
+    """Build a default release-root resolver that always points at a missing path."""
 
-    def missing_default_install_root(version):
-        """Return a default-install root that is guaranteed not to exist."""
+    def missing_default_release_root(install_version):
+        """Return a default release root that is guaranteed not to exist."""
         # Point default probes at a guaranteed-missing path so only the test fixture drives behavior.
-        return tmp_path / "nonexistent" / f"v{version}"
+        return tmp_path / "nonexistent" / f"v{install_version}"
 
-    return missing_default_install_root
+    return missing_default_release_root
 
 
 def _make_fake_enve_module(fake_enve_dir):
@@ -146,6 +147,73 @@ def test_get_install_info_valid_base(tmp_path):
     # Since neither 'install_dir/ADR' nor 'install_dir/CEI' exist, pick install_dir.
     assert install == str(install_dir)
     assert ver == CURRENT_VERSION
+
+
+@pytest.mark.ado_test
+def test_resolve_validated_django_dir_for_explicit_release_root(tmp_path):
+    """Return a ``Path`` to Django beneath the selected ADR product root."""
+    release_root = tmp_path / f"v{CURRENT_VERSION}"
+    django_dir = release_root / "ADR" / f"nexus{CURRENT_VERSION}" / "django"
+    django_dir.mkdir(parents=True)
+    (django_dir / "manage.py").write_text("dummy content")
+
+    resolved_django_dir = common_utils_module._resolve_validated_django_dir(
+        ansys_installation=str(release_root)
+    )
+
+    assert resolved_django_dir == django_dir
+    assert isinstance(resolved_django_dir, Path)
+
+
+@pytest.mark.ado_test
+def test_resolve_validated_django_dir_for_implicit_release_root(tmp_path, monkeypatch):
+    """Validate the Django directory selected through implicit discovery."""
+    release_root = tmp_path / f"v{CURRENT_VERSION}"
+    django_dir = release_root / "ADR" / f"nexus{CURRENT_VERSION}" / "django"
+    django_dir.mkdir(parents=True)
+    (django_dir / "manage.py").write_text("dummy content")
+    monkeypatch.setenv("PYADR_ANSYS_INSTALLATION", str(release_root))
+
+    resolved_django_dir = common_utils_module._resolve_validated_django_dir()
+
+    assert resolved_django_dir == django_dir
+
+
+@pytest.mark.ado_test
+def test_resolve_validated_django_dir_raises_when_no_install_is_found(tmp_path, monkeypatch):
+    """Reject the tolerant resolver's no-install result."""
+    for variable in [
+        "PYADR_ANSYS_INSTALLATION",
+        "CEIDEVROOTDOS",
+        *(f"AWP_ROOT{version}" for version in AUTO_DETECT_INSTALL_VERSIONS),
+    ]:
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setitem(__import__("sys").modules, "enve", None)
+    monkeypatch.setattr(
+        common_utils_module,
+        "_default_release_root",
+        _missing_default_release_root_factory(tmp_path),
+    )
+
+    with pytest.raises(InvalidAnsysPath, match="Could not locate a valid ADR installation"):
+        common_utils_module._resolve_validated_django_dir()
+
+
+@pytest.mark.ado_test
+def test_resolve_validated_django_dir_rejects_incomplete_implicit_product_root(
+    tmp_path, monkeypatch
+):
+    """Validate ``manage.py`` even when product-root discovery was implicit."""
+    release_root = tmp_path / f"v{CURRENT_VERSION}"
+    product_root = release_root / "ADR"
+    product_root.mkdir(parents=True)
+    missing_manage_py = product_root / f"nexus{CURRENT_VERSION}" / "django" / "manage.py"
+    monkeypatch.setenv("PYADR_ANSYS_INSTALLATION", str(release_root))
+
+    with pytest.raises(InvalidAnsysPath) as exc_info:
+        common_utils_module._resolve_validated_django_dir()
+
+    assert str(missing_manage_py) in str(exc_info.value)
 
 
 # ansys_installation provided, but missing required nexus folder structure → raises InvalidAnsysPath.
@@ -331,8 +399,8 @@ def test_get_install_info_implicit_ignores_unsupported_versions(monkeypatch, tmp
     # machine-wide Ansys installation does not interfere with this test.
     monkeypatch.setattr(
         common_utils_module,
-        "_default_install_root",
-        _missing_default_install_root_factory(tmp_path),
+        "_default_release_root",
+        _missing_default_release_root_factory(tmp_path),
     )
 
     # When only an unsupported install root is present, implicit discovery
@@ -433,18 +501,45 @@ def test_get_install_info_detects_version_from_install_layout(tmp_path):
 
 
 @pytest.mark.ado_test
-def test_get_install_version_from_layout_returns_none_when_ambiguous(tmp_path, caplog):
+@pytest.mark.parametrize("version_source", ["path", "layout"])
+def test_inferred_install_version_precedes_conflicting_requested_version(tmp_path, version_source):
+    """Path and layout inference precede the requested-version fallback."""
+    if version_source == "path":
+        supplied_root = tmp_path / f"v{CURRENT_VERSION}"
+        product_root = supplied_root / "ADR"
+    else:
+        supplied_root = tmp_path / "copied_product"
+        product_root = supplied_root
+
+    django_dir = product_root / f"nexus{CURRENT_VERSION}" / "django"
+    django_dir.mkdir(parents=True)
+    (django_dir / "manage.py").write_text("dummy content")
+    conflicting_version = int(AUTO_DETECT_INSTALL_VERSIONS[1])
+
+    install, install_version = get_install_info(
+        ansys_installation=str(supplied_root),
+        ansys_version=conflicting_version,
+    )
+
+    assert install == str(product_root)
+    assert install_version == CURRENT_VERSION
+
+
+@pytest.mark.ado_test
+def test_infer_install_version_from_product_root_returns_none_when_ambiguous(tmp_path, caplog):
     """Return ``None`` and log a warning when multiple layout versions are present."""
-    install_dir = tmp_path / "install_no_version"
-    install_dir.mkdir()
+    product_root = tmp_path / "install_no_version"
+    product_root.mkdir()
     expected_versions = [261, CURRENT_VERSION]
     for version in map(str, expected_versions):
-        nexus_dir = install_dir / f"nexus{version}" / "django"
+        nexus_dir = product_root / f"nexus{version}" / "django"
         nexus_dir.mkdir(parents=True)
         (nexus_dir / "manage.py").write_text("dummy content")
 
     with caplog.at_level("WARNING"):
-        detected_version = common_utils_module._get_install_version_from_layout(install_dir)
+        detected_version = common_utils_module._infer_install_version_from_product_root(
+            product_root
+        )
 
     assert detected_version is None
     assert "Detected multiple ADR layout versions" in caplog.text
@@ -511,3 +606,78 @@ def test_get_install_info_with_ceidev(monkeypatch, tmp_path):
     install, ver = get_install_info()
     assert install == str(ceidev_dir)
     assert ver == CURRENT_VERSION
+
+
+@pytest.mark.ado_test
+@pytest.mark.parametrize(
+    "fault, message",
+    [
+        ("no_root", "root template"),
+        ("extra_root", "exactly one root"),
+        ("orphan", "Orphaned"),
+        ("two_parents", "listed more than once"),
+        ("duplicate_child", "listed more than once"),
+        ("missing_child", "Missing child"),
+        ("missing_children", "children"),
+        ("children_not_list", "must be a list"),
+        ("missing_parent", "Missing parent"),
+        ("parent_mismatch", "does not match"),
+        ("root_cycle", "cycle"),
+        ("detached_cycle", "cycle"),
+        ("label_not_string", "must be a string"),
+        ("entry_not_dict", "must be a dictionary"),
+        ("filter_not_string", "filter must be a string"),
+        ("mapping_not_dict", "Templates must be a dictionary"),
+        ("parent_not_string", "'parent' entry under 'Template_3' must be a string or null"),
+        ("child_not_string", "Each 'children' entry under 'Template_2' must be a string"),
+        ("name_not_string", "'name' entry under 'Template_3' must be a string"),
+    ],
+)
+def test_validate_template_tree_rejects_malformed_files(fault: str, message: str) -> None:
+    sample_file = Path(__file__).parent.parent / "test_data" / "sample.json"
+    templates = json.loads(sample_file.read_text(encoding="utf-8"))
+    if fault == "no_root":
+        templates["Template_0"]["parent"] = "Template_3"
+    elif fault == "extra_root":
+        templates["Template_1"]["parent"] = None
+    elif fault == "orphan":
+        templates["Template_0"]["children"].remove("Template_1")
+    elif fault == "two_parents":
+        templates["Template_1"]["children"].append("Template_3")
+    elif fault == "duplicate_child":
+        templates["Template_0"]["children"].append("Template_1")
+    elif fault == "missing_child":
+        del templates["Template_3"]
+    elif fault == "missing_children":
+        del templates["Template_3"]["children"]
+    elif fault == "children_not_list":
+        templates["Template_3"]["children"] = None
+    elif fault == "missing_parent":
+        templates["Template_3"]["parent"] = "Template_99"
+    elif fault == "parent_mismatch":
+        templates["Template_3"]["parent"] = "Template_1"
+    elif fault == "root_cycle":
+        templates["Template_3"]["children"].append("Template_0")
+    elif fault == "detached_cycle":
+        templates["Template_0"]["children"] = []
+        templates["Template_1"]["parent"] = "Template_3"
+        templates["Template_1"]["children"] = ["Template_2"]
+        templates["Template_2"]["parent"] = "Template_1"
+        templates["Template_3"]["children"] = ["Template_1"]
+    elif fault == "label_not_string":
+        templates[0] = templates.pop("Template_3")
+    elif fault == "entry_not_dict":
+        templates["Template_3"] = "not a template"
+    elif fault == "filter_not_string":
+        templates["Template_3"]["item_filter"] = 5
+    elif fault == "mapping_not_dict":
+        templates = [templates]
+    elif fault == "parent_not_string":
+        templates["Template_3"]["parent"] = 5
+    elif fault == "child_not_string":
+        templates["Template_2"]["children"] = [None]
+    elif fault == "name_not_string":
+        templates["Template_3"]["name"] = None
+
+    with pytest.raises(JSONImportError, match=message):
+        validate_template_tree(templates)

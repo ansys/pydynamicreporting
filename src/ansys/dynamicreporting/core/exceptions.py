@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -82,6 +82,12 @@ class NotValidServer(ADRException):
     """Exception raised if the ADR server can not be validated."""
 
     detail = "Can not validate dynamic reporting server."
+
+
+class UnsupportedServerVersionError(ADRException):
+    """Exception raised if the connected ADR server version is not supported."""
+
+    detail = "Unsupported dynamic reporting server version."
 
 
 class AlreadyConnectedError(ADRException):
@@ -171,3 +177,9 @@ class InvalidFieldError(ADRException):
     """Exception raised if a field is not valid."""
 
     detail = "Field is invalid."
+
+
+class JSONImportError(ADRException):
+    """Exception raised if a JSON import fails."""
+
+    detail = "The JSON import failed"

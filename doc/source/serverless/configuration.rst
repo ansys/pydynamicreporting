@@ -51,11 +51,22 @@ The primary configuration options for the ``ADR`` class constructor are:
 - ``opts`` (dict, optional):
   Dictionary of environment variables to inject into the process environment.
 
+- ``log_output`` (str or os.PathLike, optional):
+  File path or ``"stdout"`` for ADR logs. If omitted, no output handler is
+  added.
+
+- ``log_level`` (int or str, optional):
+  Level for the shared ADR logger. If omitted, the caller's logging level is
+  unchanged.
+
 - ``logfile`` (str, optional):
-  File path to write logs. If omitted, logs to console.
+  Deprecated alias for ``log_output``.
+
+For complete examples and handler behavior, see :ref:`serverless_logging`.
 
 - ``docker_image`` (str, optional):
-  Docker image URL to use when ``ansys_installation="docker"``. Defaults to official Nexus image.
+  Docker image URL to use when ``ansys_installation="docker"``. This argument is required for
+  Docker-based setup.
 
 - ``in_memory`` (bool, optional):
   Enables in-memory database and media storage for ephemeral or test usage.
@@ -117,7 +128,10 @@ Security Variables
 ------------------
 
 - **CEI_NEXUS_SECRET_KEY**
-  Django secret key used internally. If not provided, a built-in default key is used (not recommended for production).
+  Secret key used to sign sessions, CSRF tokens and share links. If it is not set or is empty,
+  serverless ADR sets a random key for the process. Web applications that embed serverless ADR
+  must set it, so that every worker process and restart uses the same key. Serverless ADR does
+  not read or write ``view_report.nexdb``.
 
 Advanced / Optional Variables
 -----------------------------
@@ -145,7 +159,8 @@ Usage Notes
 
 - Constructor parameters take precedence over environment variables. If both are set, constructor values will be used.
 
-- Always set secure secret keys in production environments to protect sensitive data. If you do not set a key, a default will be used.
+- Always set a secure secret key in production environments. If you do not set one, serverless ADR
+  uses a random key that changes with every process.
 
 Example: Setting environment variables in Linux shell:
 
@@ -198,7 +213,7 @@ Examples
     from ansys.dynamicreporting.core.serverless import ADR
 
     adr = ADR(
-        ansys_installation=r"C:\Program Files\ANSYS Inc\v252",
+        ansys_installation=r"C:\Program Files\ANSYS Inc\v261",
         db_directory=r"C:\Reports\DB",
         media_directory=r"C:\Reports\Media",
         static_directory=r"C:\Reports\Static",

@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -39,7 +39,6 @@ from PIL.TiffTags import TAGS
 import requests
 
 try:
-    import ceiversion
     import enve
 
     has_enve = True
@@ -55,7 +54,7 @@ except ImportError:
 TIFFTAG_IMAGEDESCRIPTION: int = 0x010E
 text_type = str
 """@package report_utils
-Methods that serve as a shim to the enve and ceiversion modules that may not be present
+Methods that serve as a shim to the enve module that may not be present
 """
 
 
@@ -133,9 +132,13 @@ def is_enve_image_or_pil(img):
     return is_enve or is_PIL
 
 
-def is_enhanced(image):
+def is_enhanced(image: Image.Image) -> str | None:
     """
     Check if the input PIL image is an enhanced picture.
+
+    The check reads the pages of a three-page TIFF. The image is back on its first
+    page when this function returns or raises, so reading ``image.size`` or saving
+    the image afterwards uses page 1.
 
     Parameters
     ----------
@@ -144,33 +147,36 @@ def is_enhanced(image):
 
     Returns
     -------
-    str:
+    str | None:
         The json metadata, if enhanced. None otherwise
     """
     if not image.format == "TIFF":
         return None
-    frames = image.n_frames
-    if frames != 3:
-        return None
-    image.seek(0)
-    first_channel = image.getbands() == ("R", "G", "B")
-    image.seek(1)
-    second_channel = image.getbands() == ("R", "G", "B", "A")
-    image.seek(2)
-    third_channel = image.getbands() == ("F",)
-    if not all([first_channel, second_channel, third_channel]):
-        return None
-    image.seek(0)
-    meta_dict = {TAGS[key]: image.tag[key] for key in image.tag_v2}
-    if not meta_dict.get("ImageDescription"):
-        return None
-    json_description = meta_dict["ImageDescription"][0]
-    description = json.loads(json_description)
-    if not description.get("parts"):
-        return None
-    if not description.get("variables"):
-        return None
-    return json_description
+    try:
+        frames = image.n_frames
+        if frames != 3:
+            return None
+        image.seek(0)
+        first_channel = image.getbands() == ("R", "G", "B")
+        image.seek(1)
+        second_channel = image.getbands() == ("R", "G", "B", "A")
+        image.seek(2)
+        third_channel = image.getbands() == ("F",)
+        if not all([first_channel, second_channel, third_channel]):
+            return None
+        image.seek(0)
+        meta_dict = {TAGS[key]: image.tag[key] for key in image.tag_v2}
+        if not meta_dict.get("ImageDescription"):
+            return None
+        json_description = meta_dict["ImageDescription"][0]
+        description = json.loads(json_description)
+        if not description.get("parts"):
+            return None
+        if not description.get("variables"):
+            return None
+        return json_description
+    finally:
+        image.seek(0)
 
 
 def create_new_pil_image(pil_image):
@@ -196,6 +202,29 @@ def create_new_pil_image(pil_image):
     pil_image.seek(2)
     images.append(Image.fromarray(numpy.array(pil_image)))
     return images
+
+
+def png_compatible_image(pil_image: Image.Image) -> Image.Image:
+    """
+    Return an image that Pillow can save as PNG.
+
+    Pillow 13 no longer writes 32-bit integer (``I`` mode) images as PNG. Earlier
+    releases clipped them to 16 bits on save, so convert to ``I;16`` to keep that
+    output.
+
+    Parameters
+    ----------
+    pil_image:
+        the PIL image to be saved as PNG
+
+    Returns
+    -------
+    PIL.Image.Image:
+        the ``I;16`` conversion for ``I`` mode images, otherwise ``pil_image`` itself
+    """
+    if pil_image.mode == "I":
+        return pil_image.convert("I;16")
+    return pil_image
 
 
 def save_tif_stripped(pil_image, data, metadata):
@@ -236,7 +265,7 @@ def save_tif_stripped(pil_image, data, metadata):
     return data
 
 
-def add_png_text_chunk(png_bytes, key, value):
+def add_png_text_chunk(png_bytes: bytes, key: str, value: str) -> bytes:
     """Add a PNG ``tEXt`` chunk to an existing PNG byte stream."""
     png_signature = b"\x89PNG\r\n\x1a\n"
     if not png_bytes.startswith(png_signature):
@@ -273,7 +302,9 @@ def add_png_text_chunk(png_bytes, key, value):
     return bytes(rebuilt_png) if inserted_text else png_bytes
 
 
-def PIL_image_to_data(img, guid=None):
+def PIL_image_to_data(
+    img: str | bytes | Image.Image, guid: str | None = None
+) -> dict[str, str | int | bytes]:
     """
     Convert the input image to a dictionary holding the data for the payload.
 
@@ -317,14 +348,13 @@ def PIL_image_to_data(img, guid=None):
         data = save_tif_stripped(image, data, metadata)
     else:
         buff = io.BytesIO()
-        png_metadata = None
+        png_image = png_compatible_image(image)
         if guid is not None:
             png_metadata = PngImagePlugin.PngInfo()
             png_metadata.add_text("CEI_NEXUS_GUID", str(guid))
-        if png_metadata is not None:
-            image.save(buff, "PNG", pnginfo=png_metadata)
+            png_image.save(buff, "PNG", pnginfo=png_metadata)
         else:
-            image.save(buff, "PNG")
+            png_image.save(buff, "PNG")
         buff.seek(0)
         data["format"] = "png"
         data["file_data"] = buff.read()
@@ -380,39 +410,6 @@ def enve_home():
         return enve.home()
     tmp = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
     return tmp
-
-
-def ceiversion_nexus_suffix():
-    if has_enve:
-        return ceiversion.nexus_suffix
-    # If we are coming from pynexus, get the version from that
-    try:
-        from ansys.dynamicreporting.core import ansys_version
-
-        tmp = ansys_version.replace("R", "")[-3:]
-        return str(tmp)
-    except Exception:  # nosec
-        # get "nexus###" folder name and then strip off the "nexus" bit
-        tmp = os.path.basename(os.path.dirname(os.path.dirname(__file__)))
-    return tmp[5:]
-
-
-def ceiversion_apex_suffix():
-    if has_enve:
-        return ceiversion.apex_suffix
-    # Note: at present the suffix strings are in lockstep and are expected
-    # to stay that way.  So the Nexus suffix (easily found by the location
-    # of this file) is a reasonable proxy for the apex suffix.
-    return ceiversion_nexus_suffix()
-
-
-def ceiversion_ensight_suffix():
-    if has_enve:
-        return ceiversion.ensight_suffix
-    # Note: at present the suffix strings are in lockstep and are expected
-    # to stay that way.  So the Nexus suffix (easily found by the location
-    # of this file) is a reasonable proxy for the ensight suffix as well.
-    return ceiversion_nexus_suffix()
 
 
 def platform_encoding():

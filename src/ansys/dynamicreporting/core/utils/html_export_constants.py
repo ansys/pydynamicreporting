@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -19,9 +19,6 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-
-# This file centralizes constants and file lists used by both the server-based
-# and serverless HTML export implementations to avoid code duplication.
 
 from ..compatibility import DEFAULT_STATIC_ASSET_VERSION as CURRENT_VERSION
 
@@ -154,6 +151,8 @@ MATHJAX_FILES = [*MATHJAX_4X_FILES, *MATHJAX_2X_FILES]
 MATHJAX_OPTIONAL_FILES = frozenset(
     {
         "website/scripts/mathjax/LICENSE",
+        "website/scripts/mathjax/images/MenuArrow-15.png",
+        "website/scripts/mathjax/images/CloseX-31.png",
     }
 )
 
@@ -190,6 +189,9 @@ VIEWER_UTILS = ["js-inflate.js", "js-unzip.js", "jquery.min.js"]
 
 # Core JavaScript files for the modern viewer.
 VIEWER_JS = ["ANSYSViewer_min.js", "viewer-loader.js"]
+
+# Path below a versioned ``ansys###`` static root for the v261 context-menu assets.
+CONTEXT_MENU_PATH = "nexus/novnc/vendor/jQuery-contextMenu"
 
 # Files for the context menu used in the 3D viewer.
 CONTEXT_MENU_JS = [
