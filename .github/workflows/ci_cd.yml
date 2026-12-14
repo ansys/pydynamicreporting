@@ -59,7 +59,7 @@ jobs:
         uses: ./.github/actions/setup-env
 
       - name: Build wheelhouse
-        uses: ansys/actions/build-wheelhouse@v11.2.1
+        uses: ansys/actions/build-wheelhouse@v11.2.2
         with:
           library-name: ${{ env.PACKAGE_NAME }}
           operating-system: ${{ matrix.os }}
