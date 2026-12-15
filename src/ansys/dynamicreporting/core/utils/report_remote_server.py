@@ -690,10 +690,8 @@ class Server:
     # this method will copy all of the object (obj_type=class) that
     # match the passed query into this (self) database...
     # Allowed obj_type are "item", "template"...
-    # the progress object must implement the QtProgressDialog interface methods:
-    # setLabelText(), setMaximum(), setValue()
-    # if progress_qt is True, text strings will be translated, etc.  Otherwise,
-    # the same method are called, but w/o Qt use.
+    # the progress object must implement the QProgressDialog interface methods:
+    # setLabelText(), setMaximum(), setValue() (and wasCanceled() when progress_qt is True).
     def copy_items(
         self,
         source: "Server",
@@ -721,10 +719,7 @@ class Server:
             nobjs = len(dataset_set) + len(session_set)
             n = 0
             if progress:
-                text = "Scanning datasets..."
-                if progress_qt:
-                    text = "Scanning datasets..."
-                progress.setLabelText(text)
+                progress.setLabelText("Scanning datasets...")
                 progress.setMaximum(nobjs)
                 progress.setValue(n)
             for guid in dataset_set:
@@ -736,10 +731,7 @@ class Server:
                     progress.setValue(n)
             # now the associated sessions
             if progress:
-                text = "Scanning sessions..."
-                if progress_qt:
-                    text = "Scanning sessions..."
-                progress.setLabelText(text)
+                progress.setLabelText("Scanning sessions...")
             for guid in session_set:
                 obj = source.get_object_from_guid(guid, objtype=report_objects.SessionREST)
                 if obj:
@@ -750,10 +742,7 @@ class Server:
         elif obj_type == "template":
             # get the selected templates
             if progress:
-                text = "Scanning templates..."
-                if progress_qt:
-                    text = "Scanning templates..."
-                progress.setLabelText(text)
+                progress.setLabelText("Scanning templates...")
             objs = source.get_objects(objtype=report_objects.TemplateREST, query=query)
             # record all of the GUIDs we currently have...
             copy_set = set()
