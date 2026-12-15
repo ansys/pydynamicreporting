@@ -142,7 +142,9 @@ env-vars = { PYTHONPATH = "." }
 [tool.uv]
 default-groups = "all"
 link-mode = "copy"
-required-version = "==0.13.15"
+# Keep a minor-version range rather than an exact == pin: ansys/actions provisions
+# the latest uv (>=0.13.4), so an exact pin breaks CI on every uv patch release.
+required-version = ">=0.13.15,<0.14.0"
 
 [tool.pytest.ini_options]
 tmp_path_retention_policy = "failed"
