@@ -4,7 +4,6 @@ dynamic = ["version"]
 requires-python = ">=3.11, <3.15"
 dependencies = [
     "docker>=7.1.0",
-    "pypng>=0.20220715.0",
     "requests>=2.32.4",
     "urllib3>=2.6.3,<3.0.0",
     "Pillow>=11.1.0",

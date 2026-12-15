@@ -35,6 +35,7 @@ from pathlib import Path
 import pickle  # nosec B403
 import shlex
 import sys
+from typing import Protocol
 import uuid
 import weakref
 
@@ -81,12 +82,39 @@ def _load_qt():
     return True
 
 
-def _is_qimage_input(img):
-    """Detect Qt QImage instances without importing Qt just for an isinstance check."""
-    qt_roots = {"PyQt4", "PyQt5", "PyQt6", "PySide2", "PySide6", "qtpy"}
+class _QImageLike(Protocol):
+    def setText(self, key: str, value: str) -> None: ...
+    def save(self, device: object, format: str) -> bool: ...
+    def width(self) -> int: ...
+    def height(self) -> int: ...
+
+
+class _EnveImageLike(Protocol):
+    dims: tuple[int, int]
+    enhanced: object
+
+    def save(self, filename: str, options: str = ...) -> int: ...
+
+
+_ImagePayload = str | bytes | _QImageLike | _EnveImageLike
+
+
+_QT_MODULE_ROOTS = frozenset({"PyQt4", "PyQt5", "PyQt6", "PySide2", "PySide6", "qtpy"})
+
+
+def _is_qt_object(obj: object, class_name: str | None = None) -> bool:
+    """Return True if *obj* is an instance of a Qt class without importing Qt.
+
+    Extracts each MRO base class's top-level package name by splitting
+    ``base.__module__`` on ``"."`` (for example, ``"PySide6.QtGui"`` ->
+    ``"PySide6"``).
+    """
+    if obj is None:
+        return False
     return any(
-        base.__name__ == "QImage" and base.__module__.split(".")[0] in qt_roots
-        for base in type(img).__mro__
+        base.__module__.split(".")[0] in _QT_MODULE_ROOTS
+        and (class_name is None or base.__name__ == class_name)
+        for base in type(obj).__mro__
     )
 
 
@@ -1351,7 +1379,7 @@ class ItemREST(BaseRESTObject):
         )
         return value
 
-    def set_payload_image(self, img):
+    def set_payload_image(self, img: _ImagePayload) -> None:
         if isinstance(img, str):
             # A file path: check it like the other file setters, then read it.
             self.validate_file(img, "image file", list(IMAGE_EXTENSIONS))
@@ -1360,64 +1388,25 @@ class ItemREST(BaseRESTObject):
                     img = handle.read()
             else:
                 img = report_utils.PIL_image_to_data(img)["file_data"]
-        if _is_qimage_input(img):  # pragma: no cover
+        if _is_qt_object(img, "QImage"):
             if not _load_qt():
                 raise TypeError("QImage payloads require Qt image support to be available.")
-            tmpimg = img
-            # record the GUID in the image (watermark it)
-            # note: the Qt PNG format supports text keys
-            tmpimg.setText("CEI_NEXUS_GUID", str(self.guid))
-            # save it in PNG format in memory
-            be = QtCore.QByteArray()
-            buf = QtCore.QBuffer(be)
-            buf.open(QtCore.QIODevice.WriteOnly)
-            tmpimg.save(buf, "png")
-            buf.close()
-            # s is an in-memory representation of a .png file
-            # width and height are its size
-            s = bytes(be)
-            width = tmpimg.width()
-            height = tmpimg.height()
-            self.width = width
-            self.height = height
-            self.type = ItemREST.type_img
-            self.image_data = s
-            self.fileobj = io.BytesIO(self.image_data)
-            self.fileurl = "image.png"
-            return
-
-        # Preserve the longstanding pure-Python PNG-bytes path before falling back to
-        # broader Pillow handling, so common byte payloads stay headless without changing
-        # their legacy conversion flow.
-        if isinstance(img, bytes):
-            try:
-                from . import png
-            except Exception as e:
-                logger.debug(f"Warning: {str(e)}.\n")
-                import png
-            try:
-                # we can only read png images as string content (not filename)
-                reader = png.Reader(io.BytesIO(img))
-                # parse the input file
-                pngobj = reader.read()
-                width = pngobj[3]["size"][0]
-                height = pngobj[3]["size"][1]
-                imgdata = list(pngobj[2])
-                # tag the data and write it back out...
-                writer = png.Writer(
-                    width=width,
-                    height=height,
-                    bitdepth=pngobj[3].get("bitdepth", 8),
-                    greyscale=pngobj[3].get("greyscale", False),
-                    alpha=pngobj[3].get("alpha", False),
-                    planes=pngobj[3].get("planes", None),
-                    palette=pngobj[3].get("palette", None),
-                )
-                io_in = io.BytesIO()
-                writer.write(io_in, imgdata)
-                s = report_utils.add_png_text_chunk(
-                    io_in.getvalue(), "CEI_NEXUS_GUID", str(self.guid)
-                )
+            else:  # pragma: no cover
+                tmpimg = img
+                # record the GUID in the image (watermark it)
+                # note: the Qt PNG format supports text keys
+                tmpimg.setText("CEI_NEXUS_GUID", str(self.guid))
+                # save it in PNG format in memory
+                be = QtCore.QByteArray()
+                buf = QtCore.QBuffer(be)
+                buf.open(QtCore.QIODevice.WriteOnly)
+                tmpimg.save(buf, "png")
+                buf.close()
+                # s is an in-memory representation of a .png file
+                # width and height are its size
+                s = bytes(be)
+                width = tmpimg.width()
+                height = tmpimg.height()
                 self.width = width
                 self.height = height
                 self.type = ItemREST.type_img
@@ -1425,13 +1414,9 @@ class ItemREST(BaseRESTObject):
                 self.fileobj = io.BytesIO(self.image_data)
                 self.fileurl = "image.png"
                 return
-            except Exception as e:
-                logger.debug(f"Warning: {str(e)}.\n")
 
-        # Prefer the shared Pillow/enve conversion path once the PNG-specific byte path
-        # has had a chance to handle legacy PNG uploads.
         if report_utils.is_enve_image_or_pil(img):
-            image_data = report_utils.image_to_data(img, guid=self.guid)
+            image_data = report_utils.image_to_data(img)
             if image_data is not None:
                 self.width = image_data["width"]
                 self.height = image_data["height"]
@@ -1444,38 +1429,10 @@ class ItemREST(BaseRESTObject):
                 self.fileurl = "image." + image_data["format"]
                 return
 
-        if _load_qt():  # pragma: no cover
-            tmpimg = QtGui.QImage.fromData(img)
-            if tmpimg.isNull():
-                raise ValueError("Qt could not decode the provided image payload.")
+        if isinstance(img, bytes):
+            raise ValueError("Could not decode the provided image payload.")
 
-            # record the GUID in the image (watermark it)
-            # note: the Qt PNG format supports text keys
-            tmpimg.setText("CEI_NEXUS_GUID", str(self.guid))
-            # save it in PNG format in memory
-            be = QtCore.QByteArray()
-            buf = QtCore.QBuffer(be)
-            buf.open(QtCore.QIODevice.WriteOnly)
-            tmpimg.save(buf, "png")
-            buf.close()
-            # s is an in-memory representation of a .png file
-            # width and height are its size
-            s = bytes(be)
-            width = tmpimg.width()
-            height = tmpimg.height()
-            # common options
-            self.width = width
-            self.height = height
-            self.type = ItemREST.type_img
-            # set up the parameters for get_url_file(): self.fileurl and self.fileobj
-            self.image_data = s
-            self.fileobj = io.BytesIO(self.image_data)
-            self.fileurl = "image.png"
-            return
-
-        raise TypeError(
-            "Image payloads must be bytes, a file path, a Pillow image, a QImage, or an enve.image."
-        )
+        raise TypeError("Image payloads must be bytes, a file path, a QImage, or an enve.image.")
 
     def validate_file(self, input_path, description, allowed_extensions=None):
         if not isinstance(input_path, str):

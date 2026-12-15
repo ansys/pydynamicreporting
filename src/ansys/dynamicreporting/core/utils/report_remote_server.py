@@ -21,7 +21,7 @@
 # SOFTWARE.
 
 import collections
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 import configparser
 import functools
 import hashlib
@@ -695,8 +695,14 @@ class Server:
     # if progress_qt is True, text strings will be translated, etc.  Otherwise,
     # the same method are called, but w/o Qt use.
     def copy_items(
-        self, source, obj_type="item", query=None, progress=None, categories=None, progress_qt=True
-    ):
+        self,
+        source: "Server",
+        obj_type: str = "item",
+        query: str | None = None,
+        progress: object = None,
+        categories: Sequence[object] | None = None,
+        progress_qt: bool = True,
+    ) -> bool:
         copy_list = []
         # get the items to copy...
         if obj_type == "item":
@@ -807,9 +813,8 @@ class Server:
                 nobjs += 1
         n = 0
         if progress:
-            if progress_qt and _load_qt():
-                s = "Importing:"
-                s += report_utils.from_local_8bit(obj_type)
+            if progress_qt:
+                s = f"Importing: {report_utils.from_local_8bit(obj_type)}"
             else:
                 s = f"Importing: {obj_type}"
             progress.setLabelText(s)
@@ -1272,28 +1277,34 @@ class Server:
 
     def export_report_as_pdf(
         self,
-        report_guid,
-        file_name,
-        query=None,
-        item_filter=None,
-        page=None,
-        parent=None,
-        delay=None,
-        exec_basis=None,
-        ansys_version=None,
-    ):
+        report_guid: str,
+        file_name: str | os.PathLike[str],
+        query: dict[str, object] | None = None,
+        item_filter: str | None = None,
+        page: Sequence[int | float] | None = None,
+        parent: object = None,
+        delay: int | float | None = None,
+        exec_basis: str | None = None,
+        ansys_version: int | str | None = None,
+    ) -> None:
         if query is None:
             query = {}
         query["print"] = "pdf"
         url = self.build_url_with_query(report_guid, query, item_filter)
         file_path = os.path.abspath(file_name)
-        if parent is not None and _load_qt():
-            from .report_download_pdf import NexusPDFSave
-
+        # Only load Qt when the caller passed an actual Qt parent widget and an active
+        # Qt GUI application is running; otherwise stay headless via report_save_pdf.
+        if report_objects._is_qt_object(parent) and _load_qt():
             app = QtGui.QGuiApplication.instance()
-            worker = NexusPDFSave(app)
-            _ = worker.save_page_pdf(url, filename=file_path, page=page, delay=delay)
-            return
+            if app is not None:
+                try:
+                    from .report_download_pdf import NexusPDFSave
+                except (ImportError, AttributeError):
+                    NexusPDFSave = None
+                if NexusPDFSave is not None:
+                    worker = NexusPDFSave(app)
+                    _ = worker.save_page_pdf(url, filename=file_path, page=page, delay=delay)
+                    return
 
         # ok, there is a bug in the 3.7 implementation of subprocess where
         # args are not properly encoded under Windows.  To pass a URL, you
