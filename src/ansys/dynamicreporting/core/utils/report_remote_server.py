@@ -1282,7 +1282,7 @@ class Server:
         url = self.build_url_with_query(report_guid, query, item_filter)
         file_path = os.path.abspath(file_name)
         # Only load Qt when the caller passed an actual Qt parent widget and an active
-        # Qt GUI application is running; otherwise stay headless via report_save_pdf.
+        # Qt GUI application is running; otherwise fall back to report_save_pdf without Qt.
         if report_objects._is_qt_object(parent) and _load_qt():
             app = QtGui.QGuiApplication.instance()
             if app is not None:
@@ -1298,7 +1298,7 @@ class Server:
         # ok, there is a bug in the 3.7 implementation of subprocess where
         # args are not properly encoded under Windows.  To pass a URL, you
         # cannot use '?' and '&' chars.  So, we support base64 encodes
-        # of the URLs here.  Headless callers use this subprocess path so they do not
+        # of the URLs here. Non-Qt callers use this subprocess path so they do not
         # pull Qt into the current process.
         url = report_utils.encode_url(url)
         cmd = ["report_save_pdf", url, file_path]

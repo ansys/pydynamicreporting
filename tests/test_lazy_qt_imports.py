@@ -51,7 +51,7 @@ def _run_import_probe(source: str) -> dict[str, object]:
     return json.loads(result.stdout)
 
 
-def test_report_remote_server_import_stays_headless():
+def test_report_remote_server_import_skips_qt() -> None:
     probe = _run_import_probe(
         """
         import json
@@ -80,7 +80,7 @@ def test_report_remote_server_import_stays_headless():
     }
 
 
-def test_report_download_pdf_module_import_stays_headless():
+def test_report_download_pdf_module_import_skips_qt() -> None:
     probe = _run_import_probe(
         """
         import json
@@ -109,7 +109,7 @@ def test_report_download_pdf_module_import_stays_headless():
     }
 
 
-def test_service_import_stays_headless_while_loading_service_modules():
+def test_service_import_skips_qt_while_loading_service_modules() -> None:
     probe = _run_import_probe(
         """
         import json
@@ -146,7 +146,7 @@ def test_service_import_stays_headless_while_loading_service_modules():
     }
 
 
-def _run_headless_probe(source: str, *, block_qt: bool = False) -> dict[str, object]:
+def _run_qt_import_probe(source: str, *, block_qt: bool = False) -> dict[str, object]:
     """Run *source* in a fresh interpreter while recording any Qt import attempts."""
     wrapper = textwrap.dedent(
         f"""
@@ -227,11 +227,11 @@ class _FakeProgress:
         return False
 
 
-def test_set_payload_image_runtime_stays_headless_for_file_paths_and_bytes() -> None:
+def test_set_payload_image_runtime_skips_qt_for_file_paths_and_bytes() -> None:
     png_path = str(_TEST_DATA_DIR / "aa_00_0_alpha1.png")
     jpg_path = str(_TEST_DATA_DIR / "car_crash.jpg")
     tif_path = str(_TEST_DATA_DIR / "displacement.tiff")
-    probe = _run_headless_probe(
+    probe = _run_qt_import_probe(
         f"""
         from ansys.dynamicreporting.core.utils.report_objects import ItemREST
 
@@ -283,7 +283,7 @@ def test_set_payload_image_runtime_stays_headless_for_file_paths_and_bytes() -> 
 
 
 def test_qimage_payload_raises_type_error_when_qt_is_unavailable() -> None:
-    probe = _run_headless_probe(
+    probe = _run_qt_import_probe(
         """
         from ansys.dynamicreporting.core.utils.report_objects import ItemREST
 
@@ -308,8 +308,8 @@ def test_qimage_payload_raises_type_error_when_qt_is_unavailable() -> None:
     }
 
 
-def test_copy_items_runtime_stays_headless_with_progress_qt_enabled() -> None:
-    probe = _run_headless_probe(
+def test_copy_items_runtime_skips_qt_with_progress_qt_enabled() -> None:
+    probe = _run_qt_import_probe(
         """
         from ansys.dynamicreporting.core.utils import report_objects
         from ansys.dynamicreporting.core.utils.report_remote_server import Server
@@ -366,8 +366,8 @@ def test_copy_items_runtime_stays_headless_with_progress_qt_enabled() -> None:
     }
 
 
-def test_export_report_as_pdf_runtime_stays_headless_with_non_qt_parent() -> None:
-    probe = _run_headless_probe(
+def test_export_report_as_pdf_runtime_skips_qt_with_non_qt_parent() -> None:
+    probe = _run_qt_import_probe(
         """
         from ansys.dynamicreporting.core.utils import report_remote_server
         from ansys.dynamicreporting.core.utils.report_remote_server import Server
@@ -398,7 +398,9 @@ def test_export_report_as_pdf_runtime_stays_headless_with_non_qt_parent() -> Non
     assert result["use_software_gl"] is True
 
 
-def test_set_payload_image_headless_in_process_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_set_payload_image_without_qt_in_process_contracts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     png_bytes = (_TEST_DATA_DIR / "aa_00_0_alpha1.png").read_bytes()
     item = report_objects.ItemREST()
     item.set_payload_image(png_bytes)
@@ -428,7 +430,9 @@ def test_set_payload_image_headless_in_process_contracts(monkeypatch: pytest.Mon
         report_objects._load_qt.cache_clear()
 
 
-def test_copy_items_and_export_pdf_headless_in_process(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_copy_items_and_export_pdf_without_qt_in_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     server = report_remote_server.Server(url="http://example.com")
     monkeypatch.setattr(server, "put_objects", lambda objects: 200)
 
