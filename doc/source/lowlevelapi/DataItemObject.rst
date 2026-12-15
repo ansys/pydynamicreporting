@@ -125,12 +125,13 @@ Image Item
 **item.set_payload_image(image)**
 
 This method sets the item payload to an image. The argument can be one
-of several things: a file path, image bytes, a Pillow image object, an
-optional Qt ``QImage`` object, or an ``enve.image`` object. The headless
-paths (file path, bytes, and Pillow image) are preferred when you do not
-need Qt-specific behavior. Examples are shown below:
+of three things: the binary representation of a .png file on disk as a
+string, a QImage object or an enve.image object. Examples are shown
+below:
 
--  The binary data representation of the image.
+-  A string which is the binary data representation of the image. Note:
+   this is the only format supported in a Python interpreter that lacks
+   the PyQt and enve modules.
 
    .. code-block:: python
 
@@ -139,21 +140,11 @@ need Qt-specific behavior. Examples are shown below:
       item.set_payload_image(img)
 
 
--  A Pillow image object.
+-  A Qt QImage object instance
 
    .. code-block:: python
 
-      from PIL import Image
-
-      img = Image.open("example.png")
-      item.set_payload_image(img)
-
-
--  A Qt ``QImage`` object instance when Qt is available.
-
-   .. code-block:: python
-
-      from qtpy import QtGui
+      from PyQt4 import QtGui
 
       img = QtGui.QImage("example.png")
       item.set_payload_image(img)
