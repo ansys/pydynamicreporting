@@ -20,12 +20,22 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+from collections.abc import Callable
+import io
 from os.path import join
+from pathlib import Path
 
+from PIL import Image as PILImage
 import numpy as np
 import pytest
+import requests
 
 from ansys.dynamicreporting.core import Item, Service
+from ansys.dynamicreporting.core.utils import report_objects as ro
+from ansys.dynamicreporting.core.utils.report_remote_server import Server
+from tests.lazy_qt_helpers import image_payload, make_png
+
+_TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data"
 
 
 @pytest.mark.ado_test
@@ -56,6 +66,73 @@ def test_create_img_tiff(adr_service_create, request) -> None:
     my_img.item_image = join(join(request.fspath.dirname, "test_data"), "displacement.tiff")
     new_img_items = adr_service_create.query(query_type="Item", item_filter=filter_str)
     assert len(new_img_items) == (len(img_items) + 1)
+
+
+def _ordinary_tiff() -> bytes:
+    buffer = io.BytesIO()
+    # Pillow writes one TIFF page by default. ADR must display it as a regular image.
+    PILImage.new("RGB", (4, 3), (200, 30, 10)).save(buffer, "TIFF")
+    return buffer.getvalue()
+
+
+def _enhanced_tiff() -> bytes:
+    return (_TEST_DATA_DIR / "displacement.tiff").read_bytes()
+
+
+def _stored_image_file(service: Service, image: Item) -> tuple[str, bytes]:
+    """Return the file URL and content that the service stored for an image item."""
+    server = service.serverobj
+    stored = server.get_object_from_guid(image.item.guid, objtype=ro.ItemREST)
+    content = io.BytesIO()
+    # get_file logs into the web UI. Keep its session cookies off the shared REST
+    # client or Django will require a CSRF token on subsequent uploads.
+    reader = Server(server.get_URL(), server.get_username(), server.get_password())
+    assert reader.get_file(stored, content) == requests.codes.ok
+    return stored.fileurl, content.getvalue()
+
+
+@pytest.mark.ado_test
+@pytest.mark.parametrize("source", ["path", "bytes"])
+@pytest.mark.parametrize(
+    ("make_data", "path_suffix", "stored_suffix"),
+    [
+        pytest.param(_ordinary_tiff, ".tif", ".png", id="ordinary-tiff"),
+        pytest.param(_enhanced_tiff, ".tiff", ".tif", id="enhanced-tiff"),
+    ],
+)
+def test_create_img_stores_tiff_for_the_matching_viewer(
+    adr_service_create: Service,
+    tmp_path: Path,
+    source: str,
+    make_data: Callable[[], bytes],
+    path_suffix: str,
+    stored_suffix: str,
+) -> None:
+    my_img = adr_service_create.create_item()
+
+    my_img.item_image = image_payload(source, make_data(), tmp_path, path_suffix)
+
+    file_url, stored = _stored_image_file(adr_service_create, my_img)
+    # ADR opens every stored .tif with its enhanced-image viewer, so only enhanced
+    # TIFF data may keep that extension.
+    assert file_url.lower().endswith(stored_suffix)
+    assert stored == my_img.item.image_data
+
+
+@pytest.mark.ado_test
+@pytest.mark.parametrize("source", ["path", "bytes"])
+def test_create_img_stores_16_bit_png_unchanged(
+    adr_service_create: Service, tmp_path: Path, source: str
+) -> None:
+    # 2 x 1 RGBA samples above 255, which an 8-bit re-encoding would lose.
+    png = make_png(2, 1, 16, 6, [31802, 30827, 65535, 1, 0, 1, 2, 3])
+    my_img = adr_service_create.create_item()
+
+    my_img.item_image = image_payload(source, png, tmp_path, ".png")
+
+    file_url, stored = _stored_image_file(adr_service_create, my_img)
+    assert file_url.lower().endswith(".png")
+    assert stored == png
 
 
 def test_create_scene(adr_service_create, request) -> None:

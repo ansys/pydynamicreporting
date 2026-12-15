@@ -124,14 +124,18 @@ Image Item
 
 **item.set_payload_image(image)**
 
-This method sets the item payload to an image. The argument can be one
-of three things: the binary representation of a .png file on disk as a
-string, a QImage object or an enve.image object. Examples are shown
-below:
+Pass a file path, binary image data, a ``QImage`` or an ``enve.image``
+to set the image payload. File paths and binary data work without Qt
+or EnVe.
 
--  A string which is the binary data representation of the image. Note:
-   this is the only format supported in a Python interpreter that lacks
-   the PyQt and enve modules.
+-  A string with the path to a .png, .jpg, .jpeg, .tif or .tiff file.
+
+   .. code-block:: python
+
+      item.set_payload_image("example.png")
+
+
+-  Binary image data as ``bytes``, ``bytearray`` or ``memoryview``.
 
    .. code-block:: python
 
@@ -140,17 +144,17 @@ below:
       item.set_payload_image(img)
 
 
--  A Qt QImage object instance
+-  A ``QImage`` object requires a Qt binding.
 
    .. code-block:: python
 
-      from PyQt4 import QtGui
+      from qtpy import QtGui
 
       img = QtGui.QImage("example.png")
       item.set_payload_image(img)
 
 
--  An enve image object instance
+-  An ``enve.image`` object.
 
    .. code-block:: python
 
@@ -159,6 +163,19 @@ below:
       img = enve.image()
       if img.load("example.png") == 0:
           item.set_payload_image(img)
+
+For paths and binary inputs, the method validates PNGs and uploads them
+unchanged, preserving 16-bit color and alpha values. Enhanced TIFFs
+retain their TIFF format. The method converts ordinary TIFFs, JPEGs
+and other supported formats to PNG for display and issues a
+``UserWarning`` naming the original format. To keep the original file,
+attach it separately as a file item.
+
+The method raises ``ValueError`` for empty, invalid or truncated image
+data or an unsupported file extension. Unsupported input types raise
+``TypeError``. File access errors such as ``FileNotFoundError`` and
+``PermissionError`` propagate to the caller. If the method cannot save
+an ``enve.image`` to a temporary file or read it back, it raises ``OSError``.
 
 
 None Item

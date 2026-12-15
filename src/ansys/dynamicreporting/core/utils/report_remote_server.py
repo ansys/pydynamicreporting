@@ -71,6 +71,11 @@ has_qt = False
 logger = logging.getLogger("ansys.dynamicreporting.core")
 logging.getLogger("urllib3.connectionpool").setLevel(logging.CRITICAL)
 
+# The collections ItemREST.categories accepts: category names or ItemCategoryREST
+# objects in a list, tuple or set. A bare string is not a collection of categories.
+_ItemCategory = str | report_objects.ItemCategoryREST
+_ItemCategories = list[_ItemCategory] | tuple[_ItemCategory, ...] | set[_ItemCategory]
+
 
 @functools.lru_cache(maxsize=1)
 def _load_qt():
@@ -698,7 +703,7 @@ class Server:
         obj_type: str = "item",
         query: str | None = None,
         progress: object = None,
-        categories: Sequence[object] | None = None,
+        categories: _ItemCategories | None = None,
         progress_qt: bool = True,
     ) -> bool:
         copy_list = []
@@ -1270,9 +1275,9 @@ class Server:
         file_name: str | os.PathLike[str],
         query: dict[str, object] | None = None,
         item_filter: str | None = None,
-        page: Sequence[int | float] | None = None,
+        page: Sequence[int] | None = None,
         parent: object = None,
-        delay: int | float | None = None,
+        delay: int | None = None,
         exec_basis: str | None = None,
         ansys_version: int | str | None = None,
     ) -> None:
@@ -1281,14 +1286,25 @@ class Server:
         query["print"] = "pdf"
         url = self.build_url_with_query(report_guid, query, item_filter)
         file_path = os.path.abspath(file_name)
-        # Only load Qt when the caller passed an actual Qt parent widget and an active
-        # Qt GUI application is running; otherwise fall back to report_save_pdf without Qt.
+        # Only a Qt parent requests in-process export. Other callers can skip Qt entirely.
         if report_objects._is_qt_object(parent) and _load_qt():
-            app = QtGui.QGuiApplication.instance()
-            if app is not None:
+            # instance() can return a core-only application. QWebEngineView is a
+            # widget, so it needs a QApplication and must run on the application's
+            # GUI thread. Only then ask for the screen the worker uses to read DPI.
+            # If Qt has no primary screen, use the separate process below.
+            app = QtCore.QCoreApplication.instance()
+            if (
+                isinstance(app, QtWidgets.QApplication)
+                and QtCore.QThread.currentThread() == app.thread()
+                and app.primaryScreen() is not None
+            ):
                 try:
                     from .report_download_pdf import NexusPDFSave
                 except (ImportError, AttributeError):
+                    logger.debug(
+                        "Could not load the PDF renderer in this session. "
+                        "Trying to export in a separate process."
+                    )
                     NexusPDFSave = None
                 if NexusPDFSave is not None:
                     worker = NexusPDFSave(app)

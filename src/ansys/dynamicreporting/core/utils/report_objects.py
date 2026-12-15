@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from ast import literal_eval
 import base64
+from collections.abc import Sequence
 import copy
 import datetime
 import functools
@@ -37,8 +38,10 @@ import shlex
 import sys
 from typing import Protocol
 import uuid
+import warnings
 import weakref
 
+from PIL import Image
 import bleach
 import dateutil
 import dateutil.parser
@@ -90,16 +93,30 @@ class _QImageLike(Protocol):
 
 
 class _EnveImageLike(Protocol):
-    dims: tuple[int, int]
+    # enve.image reports its size as a list, for example [972, 764].
+    @property
+    def dims(self) -> Sequence[int]: ...
+
     enhanced: object
 
     def save(self, filename: str, options: str = ...) -> int: ...
 
 
-_ImagePayload = str | bytes | _QImageLike | _EnveImageLike
+_ImagePayload = str | bytes | bytearray | memoryview | _QImageLike | _EnveImageLike
 
 
 _QT_MODULE_ROOTS = frozenset({"PyQt4", "PyQt5", "PyQt6", "PySide2", "PySide6", "qtpy"})
+
+# A PNG datastream starts with a signature and ends with an empty IEND chunk
+# whose checksum is fixed (PNG specification, sections 5.2 and 11.2.4).
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_PNG_END = b"\x00\x00\x00\x00IEND\xaeB\x60\x82"
+
+# Exceptions Pillow raises for image data it cannot decode. Image.open raises
+# UnidentifiedImageError, an OSError, when no format matches. Image.load raises OSError
+# for truncated or corrupt pixels, SyntaxError for broken PNG chunks and ValueError for
+# invalid chunk contents, and Image.seek raises EOFError past the last frame.
+_IMAGE_DECODE_ERRORS = (OSError, SyntaxError, ValueError, EOFError)
 
 
 def _is_qt_object(obj: object, class_name: str | None = None) -> bool:
@@ -111,11 +128,90 @@ def _is_qt_object(obj: object, class_name: str | None = None) -> bool:
     """
     if obj is None:
         return False
-    return any(
-        base.__module__.split(".")[0] in _QT_MODULE_ROOTS
-        and (class_name is None or base.__name__ == class_name)
-        for base in type(obj).__mro__
+    for base in type(obj).__mro__:
+        module = getattr(base, "__module__", None)
+        # A class created at runtime can set __module__ to None or a non-string.
+        # Skip it and keep searching, because a later base can still be a Qt class.
+        if not isinstance(module, str):
+            continue
+        if module.split(".")[0] in _QT_MODULE_ROOTS and (
+            class_name is None or base.__name__ == class_name
+        ):
+            return True
+    return False
+
+
+def _decoded_image_size(data: bytes) -> tuple[int, int]:
+    """Decode the pixels and return the image dimensions, or raise ``ValueError``."""
+    try:
+        if data.startswith(_PNG_SIGNATURE):
+            # Pillow's verify() checks PNG chunk checksums up to IEND. It stops at
+            # the chunk name, so check for a complete IEND, including its checksum.
+            # Allow trailing data from encoders that append an extra end marker.
+            with Image.open(io.BytesIO(data)) as image:
+                image.verify()
+            if data.rfind(_PNG_END) < 0:
+                raise ValueError("Missing or incomplete PNG end marker.")
+        # Image.open() is lazy. Reopen after verify() and load the pixels to detect
+        # a truncated pixel stream even when the chunk checksums are valid.
+        with Image.open(io.BytesIO(data)) as image:
+            image.load()
+            return image.size
+    except _IMAGE_DECODE_ERRORS as exc:
+        # Pillow errors can quote bytes from malformed chunks. Log only the error type.
+        logger.debug("Could not decode the image data (%s).", type(exc).__name__)
+        raise ValueError("Could not decode the image data.") from None
+
+
+def _png_conversion_notice(source_format: str) -> str:
+    """Explain the conversion using the source format reported by Pillow.
+
+    For example, ``"jpeg"`` becomes ``"JPEG"`` in the notice. The conversion
+    helper abbreviates TIFF to ``"tif"``, which the notice calls ``"ordinary TIFF"``.
+    """
+    if source_format == "tif":
+        return (
+            "Converted ordinary TIFF to PNG for report display. Ansys reserves the TIFF "
+            "viewer for enhanced images. To keep the original TIFF, attach it separately "
+            "as a file item."
+        )
+    label = source_format.upper()
+    return (
+        f"Converted {label} to PNG for report display. "
+        f"To keep the original {label}, attach it separately as a file item."
     )
+
+
+def _image_bytes_to_data(data: bytes) -> dict[str, str | int | bytes]:
+    """Validate encoded image bytes and return the payload fields for an image item.
+
+    Returns the keys of ``report_utils.PIL_image_to_data``: ``format``, ``width``,
+    ``height`` and ``file_data``. PNG data is returned unchanged, enhanced TIFF stays
+    TIFF and other formats are converted to PNG with a ``UserWarning``. Raises
+    ``ValueError`` for empty data or data Pillow cannot decode.
+    """
+    if not data:
+        logger.debug("Could not decode the image data because it is empty.")
+        raise ValueError("The image data is empty.")
+    if data.startswith(_PNG_SIGNATURE):
+        # Pillow decodes 16-bit RGB, RGBA and gray-with-alpha PNGs into 8-bit RGB or
+        # RGBA modes, so re-encoding the decoded pixels would lose precision. Decode only
+        # to validate the file and read its size, then upload the original bytes.
+        width, height = _decoded_image_size(data)
+        return {"format": "png", "width": width, "height": height, "file_data": data}
+    try:
+        image_data = report_utils.PIL_image_to_data(data)
+    except _IMAGE_DECODE_ERRORS:
+        # PIL_image_to_data raises OSError both for pixels Pillow cannot decode and for
+        # modes PNG cannot store, such as CMYK. Decode again, only after a failure, to
+        # tell them apart: _decoded_image_size raises ValueError for bad data, and the
+        # original error propagates when the data itself decodes.
+        _decoded_image_size(data)
+        raise
+    if image_data["file_data"].startswith(_PNG_SIGNATURE):
+        # stacklevel=3 points past this helper and set_payload_image to their caller.
+        warnings.warn(_png_conversion_notice(image_data["format"]), UserWarning, stacklevel=3)
+    return image_data
 
 
 def disable_warn_logging(func):
@@ -1380,23 +1476,26 @@ class ItemREST(BaseRESTObject):
         return value
 
     def set_payload_image(self, img: _ImagePayload) -> None:
-        if isinstance(img, str):
-            # A file path: check it like the other file setters, then read it.
+        if isinstance(img, (bytearray, memoryview)):
+            # bytes() copies any buffer into immutable bytes, so these inputs follow
+            # the same path as bytes.
+            img = bytes(img)
+        elif isinstance(img, str):
+            # A file path: check it like the other file setters, then read it. Errors
+            # opening or reading the file, such as PermissionError, propagate unchanged.
             self.validate_file(img, "image file", list(IMAGE_EXTENSIONS))
-            if img.lower().endswith(".png"):
-                with open(img, "rb") as handle:
-                    img = handle.read()
-            else:
-                img = report_utils.PIL_image_to_data(img)["file_data"]
+            with open(img, "rb") as handle:
+                img = handle.read()
         if _is_qt_object(img, "QImage"):
             if not _load_qt():
                 raise TypeError("QImage payloads require Qt image support to be available.")
             else:  # pragma: no cover
                 tmpimg = img
-                # record the GUID in the image (watermark it)
-                # note: the Qt PNG format supports text keys
+                # Qt writes QImage text keys into the PNG. ADR reads this key to
+                # associate the uploaded image with its item.
                 tmpimg.setText("CEI_NEXUS_GUID", str(self.guid))
-                # save it in PNG format in memory
+                # QImage.save accepts a writable QIODevice. QBuffer writes the
+                # encoded PNG into the supplied QByteArray without a temporary file.
                 be = QtCore.QByteArray()
                 buf = QtCore.QBuffer(be)
                 buf.open(QtCore.QIODevice.WriteOnly)
@@ -1415,24 +1514,36 @@ class ItemREST(BaseRESTObject):
                 self.fileurl = "image.png"
                 return
 
-        if report_utils.is_enve_image_or_pil(img):
-            image_data = report_utils.image_to_data(img)
-            if image_data is not None:
-                self.width = image_data["width"]
-                self.height = image_data["height"]
-                self.type = ItemREST.type_img
-                # set up the parameters for get_url_file(): self.fileurl and self.fileobj
-                self.image_data = image_data["file_data"]
-                self.fileobj = io.BytesIO(self.image_data)
-                # The format might be png or tif, make sure the name the URL properly
-                # or Nexus will generate the incorrect display code.
-                self.fileurl = "image." + image_data["format"]
-                return
-
         if isinstance(img, bytes):
-            raise ValueError("Could not decode the provided image payload.")
-
-        raise TypeError("Image payloads must be bytes, a file path, a QImage, or an enve.image.")
+            image_data = _image_bytes_to_data(img)
+        elif report_utils.has_enve and isinstance(img, report_utils.enve.image):
+            # enve is the optional Ansys image module, which report_utils imports only
+            # when it is available. image_to_data saves the image to a temporary file
+            # with enve.image.save() and reads the file back. It returns None when save()
+            # reports a nonzero status or reading the saved file raises OSError. Raise
+            # before the item changes.
+            image_data = report_utils.image_to_data(img)
+            if image_data is None:
+                raise OSError("Could not save or read the EnVe image.")
+        else:
+            raise TypeError(
+                "Image payloads must be bytes, bytearray, memoryview, a file path string, "
+                "a QImage, or an enve.image."
+            )
+        self.width = image_data["width"]
+        self.height = image_data["height"]
+        self.type = ItemREST.type_img
+        # set up the parameters for get_url_file(): self.fileurl and self.fileobj
+        self.image_data = image_data["file_data"]
+        self.fileobj = io.BytesIO(self.image_data)
+        # ADR chooses the viewer from the upload's extension and opens every .tif with
+        # its enhanced-image viewer. Use image.png for converted files even when the
+        # helper reports the original TIFF format. For enhanced TIFFs, "tif"
+        # becomes "image.tif" and the payload stays in the enhanced viewer.
+        if self.image_data.startswith(_PNG_SIGNATURE):
+            self.fileurl = "image.png"
+        else:
+            self.fileurl = "image." + image_data["format"]
 
     def validate_file(self, input_path, description, allowed_extensions=None):
         if not isinstance(input_path, str):

@@ -183,20 +183,28 @@ Input arguments:
 -  query (dictionary) - a dictionary of query parameters to add to the
    report URL.
 
-**serverobj.export_report_as_pdf(report_guid, file_name, delay=5000)**
+**serverobj.export_report_as_pdf(report_guid, file_name, parent=None, delay=None)**
 
-Save a PDF rendering of the Ansys Dynamic Reporting report with the GUID specified by the
-argument "report_guid". The name of the PDF file is specified by the
-argument "file_name". Note: if there is an error, this method will throw
-an exception. This is the equivalent of displaying the report with the
-query 'print=pdf' included in the report URL.
+Save the report identified by ``report_guid`` to ``file_name`` as a PDF.
+The method adds ``print=pdf`` to the report URL.
+
+To render in the calling process, pass a Qt object as ``parent`` and call
+the method on the GUI thread of a running ``QApplication``. The application
+needs a primary screen and Qt WebEngine must be available. Otherwise,
+the method runs the local Ansys ``report_save_pdf`` utility in a separate
+process. You can omit ``parent`` to export without loading Qt in your
+Python process. If the utility is required and no local installation
+is available, the method raises ``OSError``.
 
 Input arguments:
 
--  report guid (string) - the guid of the report to be saved as PDF.
+-  report_guid (string) - the GUID of the report to save.
 -  file_name (string) - the name of the target PDF file.
--  delay (int) - number of milliseconds to wait for the report to load
-   before downloading it. Default is 5000ms. Optional.
+-  parent (Qt object) - an object from the calling Qt application, such
+   as a widget, that requests rendering in the calling process.
+   Optional.
+-  delay (int) - milliseconds to wait for the report to load. Omit
+   this argument to use the renderer's default, normally 5000 ms.
 
 Various data items and report templates will behave differently when
 printing:
