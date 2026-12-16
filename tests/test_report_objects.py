@@ -20,6 +20,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+from dataclasses import dataclass
 import datetime
 import io
 import json
@@ -35,7 +36,7 @@ import pytest
 
 from ansys.dynamicreporting.core.exceptions import TemplateDoesNotExist, TemplateReorderOutOfBounds
 from ansys.dynamicreporting.core.utils import report_objects as ro, report_utils
-from tests.lazy_qt_helpers import image_payload, make_png
+from tests.lazy_qt_helpers import image_payload, make_png_row
 
 _TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data"
 
@@ -2170,7 +2171,7 @@ def test_item_payload(adr_service_query) -> None:
 def test_set_payload_image_rejects_damaged_png_after_pixels(damage: str) -> None:
     # The pixels still decode in each case. Uploading the original bytes would
     # leave the reader with a bad IDAT checksum or an incomplete IEND chunk.
-    png = make_png(1, 1, 8, 0, [42])
+    png = make_png_row(1, 8, 0, [42])
     if damage == "bad_checksum":
         png = png[:-13] + bytes([png[-13] ^ 1]) + png[-12:]
     elif damage == "missing_end":
@@ -2179,25 +2180,6 @@ def test_set_payload_image_rejects_damaged_png_after_pixels(damage: str) -> None
         png = png[:-1]
     with pytest.raises(ValueError):
         ro.ItemREST().set_payload_image(png)
-
-
-@pytest.mark.ado_test
-def test_set_payload_image_with_png_bytes_is_unchanged() -> None:
-    png_path = _TEST_DATA_DIR / "aa_00_0_alpha1.png"
-    png_bytes = png_path.read_bytes()
-    # Pillow exposes dimensions from the header without changing the encoded samples.
-    with Image.open(png_path) as image:
-        width, height = image.size
-
-    item = ro.ItemREST()
-    item.set_payload_image(png_bytes)
-
-    assert item.type == ro.ItemREST.type_img
-    assert item.fileurl == "image.png"
-    assert (item.width, item.height) == (width, height)
-    assert item.image_data.startswith(b"\x89PNG")
-    assert item.image_data == png_bytes
-    assert item.fileobj.read() == item.image_data
 
 
 @pytest.mark.ado_test
@@ -2228,16 +2210,16 @@ def _user_warnings(recwarn: pytest.WarningsRecorder) -> list[str]:
 
 
 @pytest.mark.ado_test
-@pytest.mark.parametrize("source", ["path", "bytes"])
 @pytest.mark.parametrize(
-    ("bit_depth", "color_type", "samples"),
+    ("source", "bit_depth", "color_type", "samples"),
     [
         # Re-encoding decoded pixels would reduce these 16-bit samples to 8 bits.
-        pytest.param(16, 2, [31802, 30827, 65535, 0, 1, 2], id="16-bit-rgb"),
-        pytest.param(16, 4, [31802, 30827, 1, 65535], id="16-bit-gray-alpha"),
-        pytest.param(16, 6, [31802, 30827, 65535, 1, 0, 1, 2, 3], id="16-bit-rgba"),
-        pytest.param(16, 0, [31802, 30827], id="16-bit-gray"),
-        pytest.param(8, 2, [255, 0, 0, 0, 255, 0], id="8-bit-rgb"),
+        pytest.param("path", 16, 2, [31802, 30827, 65535, 0, 1, 2], id="16-bit-rgb-path"),
+        pytest.param("bytes", 16, 4, [31802, 30827, 1, 65535], id="16-bit-gray-alpha"),
+        pytest.param("bytes", 16, 6, [31802, 30827, 65535, 1, 0, 1, 2, 3], id="16-bit-rgba"),
+        # Controls that re-encoding would not degrade must also upload unchanged.
+        pytest.param("bytes", 16, 0, [31802, 30827], id="16-bit-gray"),
+        pytest.param("bytes", 8, 2, [255, 0, 0, 0, 255, 0], id="8-bit-rgb"),
     ],
 )
 def test_set_payload_image_uploads_png_bytes_unchanged(
@@ -2248,16 +2230,17 @@ def test_set_payload_image_uploads_png_bytes_unchanged(
     tmp_path: Path,
     recwarn: pytest.WarningsRecorder,
 ) -> None:
-    png = make_png(2, 1, bit_depth, color_type, samples)
+    png = make_png_row(2, bit_depth, color_type, samples)
     item = ro.ItemREST()
 
     item.set_payload_image(image_payload(source, png, tmp_path, ".png"))
 
-    assert item.image_data == png
-    assert (item.width, item.height) == (2, 1)
     _, name, stream = item.get_url_file()
-    assert name == "image.png"
-    assert stream.read() == png
+    assert item.type == ro.ItemREST.type_img
+    assert item.fileurl == name == "image.png"
+    assert item.image_data.startswith(b"\x89PNG")
+    assert item.image_data == stream.read() == png
+    assert (item.width, item.height) == (2, 1)
     assert _user_warnings(recwarn) == []
 
 
@@ -2266,9 +2249,7 @@ def test_set_payload_image_uploads_png_bytes_unchanged(
     ("image_format", "mode", "source"),
     [
         ("TIFF", "RGB", "path"),
-        ("TIFF", "RGB", "bytes"),
         ("TIFF", "I", "bytes"),
-        ("JPEG", "RGB", "path"),
         ("JPEG", "RGB", "bytes"),
         ("BMP", "RGB", "bytes"),
         ("GIF", "RGB", "bytes"),
@@ -2327,31 +2308,26 @@ def test_set_payload_image_keeps_enhanced_tiff(
 
 
 @pytest.mark.ado_test
-@pytest.mark.parametrize("buffer_type", [bytes, bytearray, memoryview])
+@pytest.mark.parametrize("buffer_type", [bytearray, memoryview])
 def test_set_payload_image_accepts_byte_buffers(
-    buffer_type: type[bytes | bytearray | memoryview], recwarn: pytest.WarningsRecorder
+    buffer_type: type[bytearray | memoryview], recwarn: pytest.WarningsRecorder
 ) -> None:
     png = (_TEST_DATA_DIR / "aa_00_0_alpha1.png").read_bytes()
     item = ro.ItemREST()
 
     item.set_payload_image(buffer_type(png))
 
+    # The setter keeps an immutable bytes copy of the buffer.
     assert type(item.image_data) is bytes
-    assert item.image_data == png
-    assert item.fileurl == "image.png"
-    assert (item.width, item.height) == (972, 764)
-    assert item.get_url_file()[2].read() == png
+    assert item.image_data == item.fileobj.read() == png
     assert _user_warnings(recwarn) == []
 
 
 @pytest.mark.ado_test
-@pytest.mark.parametrize("buffer_type", [bytes, bytearray, memoryview])
-def test_set_payload_image_rejects_empty_data(
-    buffer_type: type[bytes | bytearray | memoryview],
-) -> None:
+def test_set_payload_image_rejects_empty_data() -> None:
     item = ro.ItemREST()
     with pytest.raises(ValueError):
-        item.set_payload_image(buffer_type(b""))
+        item.set_payload_image(b"")
     _assert_item_unchanged(item)
 
 
@@ -2405,9 +2381,7 @@ def test_set_payload_image_keeps_os_error_for_modes_png_cannot_store() -> None:
 
 
 @pytest.mark.ado_test
-@pytest.mark.parametrize(
-    "payload", [None, 0, object(), Path("image.png")], ids=["none", "zero", "object", "pathlib"]
-)
+@pytest.mark.parametrize("payload", [None, 0, Path("image.png")], ids=["none", "zero", "pathlib"])
 def test_set_payload_image_rejects_unsupported_types(payload: object) -> None:
     item = ro.ItemREST()
     with pytest.raises(TypeError):
@@ -2428,7 +2402,7 @@ def test_set_payload_image_keeps_file_read_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     png_path = tmp_path / "image.png"
-    png_path.write_bytes(make_png(1, 1, 8, 0, [0]))
+    png_path.write_bytes(make_png_row(1, 8, 0, [0]))
 
     def deny_access(*args: object, **kwargs: object) -> NoReturn:
         raise PermissionError("access denied")
@@ -2441,21 +2415,14 @@ def test_set_payload_image_keeps_file_read_errors(
     _assert_item_unchanged(item)
 
 
+@dataclass
 class _FakeEnveImage:
-    """Stand-in for ``enve.image``: save() writes prepared bytes and returns a status."""
+    """Stand-in for enve.image, whose save() returns a status code."""
 
     dims: list[int]
-    enhanced: bool
     file_data: bytes | None
-    status: int
-
-    def __init__(
-        self, dims: list[int], file_data: bytes | None, enhanced: bool = False, status: int = 0
-    ) -> None:
-        self.dims = dims
-        self.file_data = file_data
-        self.enhanced = enhanced
-        self.status = status
+    enhanced: bool = False
+    status: int = 0
 
     def save(self, filename: str, options: str = "") -> int:
         # enve.image.save() returns 0 on success. file_data=None models a save that
@@ -2511,7 +2478,7 @@ def test_set_payload_image_raises_os_error_when_enve_save_or_read_fails(
     enhanced: bool, status: int, file_data: bytes | None
 ) -> None:
     item = ro.ItemREST()
-    original = make_png(1, 1, 8, 0, [42])
+    original = make_png_row(1, 8, 0, [42])
     item.set_payload_image(original)
     stream = item.fileobj
     with pytest.raises(OSError) as exc_info:

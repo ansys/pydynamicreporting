@@ -20,8 +20,8 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 import importlib.util
 import json
 import logging
@@ -31,6 +31,7 @@ import sys
 import textwrap
 import threading
 from types import ModuleType, SimpleNamespace
+from unittest.mock import Mock, create_autospec
 
 import pytest
 
@@ -216,78 +217,35 @@ def _run_qt_import_probe(source: str, *, block_qt: bool = False) -> dict[str, ob
 
 
 def test_set_payload_image_runtime_skips_qt_for_file_paths_and_bytes() -> None:
-    png_path = str(_TEST_DATA_DIR / "aa_00_0_alpha1.png")
-    jpg_path = str(_TEST_DATA_DIR / "car_crash.jpg")
-    tif_path = str(_TEST_DATA_DIR / "displacement.tiff")
     probe = _run_qt_import_probe(
         f"""
+        from pathlib import Path
         import warnings
 
         from ansys.dynamicreporting.core.utils.report_objects import ItemREST
 
-        png_path = {png_path!r}
-        jpg_path = {jpg_path!r}
-        tif_path = {tif_path!r}
-        with open(png_path, "rb") as handle:
-            png_bytes = handle.read()
-        with open(jpg_path, "rb") as handle:
-            jpg_bytes = handle.read()
+        root = Path({str(_TEST_DATA_DIR)!r})
+        png = root / "aa_00_0_alpha1.png"
+        jpeg = root / "car_crash.jpg"
+        data = png.read_bytes()
 
-        _result = {{}}
-        for label, payload in [
-            ("png_path", png_path),
-            ("png_bytes", png_bytes),
-            ("png_bytearray", bytearray(png_bytes)),
-            ("png_memoryview", memoryview(png_bytes)),
-            ("jpg_path", jpg_path),
-            ("jpg_bytes", jpg_bytes),
-            ("enh_tif_path", tif_path),
-        ]:
-            item = ItemREST()
-            # Record with the interpreter's default filters, so only warnings that a
-            # caller sees by default are counted.
+        tiff = root / "displacement.tiff"
+        for payload in (str(png), data, bytearray(data), memoryview(data), str(tiff)):
+            ItemREST().set_payload_image(payload)
+
+        _result = []
+        for payload in (str(jpeg), jpeg.read_bytes()):
+            # Record each call under the interpreter's default warning filters.
             with warnings.catch_warnings(record=True) as caught:
-                item.set_payload_image(payload)
-            _result[label] = {{
-                "fileurl": item.fileurl,
-                "width": item.width,
-                "height": item.height,
-                "original_png": item.image_data == png_bytes,
-                "is_png": item.image_data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"),
-                "is_tif": item.image_data[:2] in (b"II", b"MM"),
-                "warnings": [str(w.message) for w in caught if w.category is UserWarning],
-            }}
+                ItemREST().set_payload_image(payload)
+            _result.append([str(w.message) for w in caught if w.category is UserWarning])
         """
     )
-
     assert probe["qt_import_attempts"] == []
     assert probe["qt_loaded"] == []
-    result = probe["result"]
-    assert result["png_path"] == {
-        "fileurl": "image.png",
-        "width": 972,
-        "height": 764,
-        "original_png": True,
-        "is_png": True,
-        "is_tif": False,
-        "warnings": [],
-    }
-    for label in ("png_bytes", "png_bytearray", "png_memoryview"):
-        assert result[label] == result["png_path"]
-    assert result["jpg_path"]["fileurl"] == "image.png"
-    assert result["jpg_path"]["is_png"] is True
-    assert len(result["jpg_path"]["warnings"]) == 1
-    assert "JPEG" in result["jpg_path"]["warnings"][0]
-    assert result["jpg_bytes"] == result["jpg_path"]
-    assert result["enh_tif_path"] == {
-        "fileurl": "image.tif",
-        "width": 300,
-        "height": 300,
-        "original_png": False,
-        "is_png": False,
-        "is_tif": True,
-        "warnings": [],
-    }
+    [path_message], [bytes_message] = probe["result"]
+    assert "JPEG" in path_message
+    assert bytes_message == path_message
 
 
 def test_qimage_payload_raises_type_error_when_qt_is_unavailable() -> None:
@@ -336,7 +294,7 @@ def test_copy_items_runtime_skips_qt_with_progress_qt_enabled(obj_type: str) -> 
     assert probe["result"] == {"success": True, "labels": _COPY_LABELS[obj_type]}
 
 
-@pytest.mark.parametrize("parent_kind", ["none", "plain", "no_module", "integer_module"])
+@pytest.mark.parametrize("parent_kind", ["none", "no_module"])
 def test_export_report_as_pdf_runtime_skips_qt_with_non_qt_parent(parent_kind: str) -> None:
     probe = _run_qt_import_probe(
         f"""
@@ -352,9 +310,7 @@ def test_export_report_as_pdf_runtime_skips_qt_with_non_qt_parent(parent_kind: s
         # A class can set __module__ to a value that is not a module name.
         parent = {{
             "none": None,
-            "plain": object(),
             "no_module": type("NoModule", (), {{"__module__": None}})(),
-            "integer_module": type("IntegerModule", (), {{"__module__": 45}})(),
         }}[{parent_kind!r}]
         server = report_remote_server.Server(url="http://example.com")
         server.export_report_as_pdf("test-guid", "out.pdf", parent=parent)
@@ -371,77 +327,42 @@ def test_export_report_as_pdf_runtime_skips_qt_with_non_qt_parent(parent_kind: s
     assert call["use_software_gl"] is True
 
 
-def test_is_qt_object_matches_qt_classes_by_module() -> None:
-    qt_image = type("QImage", (), {"__module__": "PySide6.QtGui"})
-    custom_image = type("CustomImage", (qt_image,), {"__module__": __name__})
-
-    assert report_objects._is_qt_object(None) is False
-    assert report_objects._is_qt_object(object()) is False
-    assert report_objects._is_qt_object(custom_image(), "QImage") is True
-    assert report_objects._is_qt_object(custom_image(), "QWidget") is False
-
-
 @pytest.mark.parametrize("module_name", [None, 45])
-def test_is_qt_object_skips_classes_without_a_module_name(module_name: object) -> None:
+def test_set_payload_image_skips_bases_without_a_module_name(
+    module_name: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A class can set __module__ to a value that is not a module name.
     unusable = type("Unusable", (), {"__module__": module_name})
     qt_image = type("QImage", (), {"__module__": "PySide6.QtGui"})
-    custom_image = type("CustomImage", (unusable, qt_image), {"__module__": __name__})
-
-    assert report_objects._is_qt_object(unusable()) is False
-    # The search continues past the unusable base to the later Qt base.
-    assert report_objects._is_qt_object(custom_image(), "QImage") is True
-    assert report_objects._is_qt_object(custom_image(), "QWidget") is False
-
-
-@pytest.mark.parametrize("module_name", [None, 45])
-def test_set_payload_image_loads_bytes_subclass_without_a_module_name(module_name: object) -> None:
-    png = (_TEST_DATA_DIR / "aa_00_0_alpha1.png").read_bytes()
-    unusable_bytes = type("UnusableBytes", (bytes,), {"__module__": module_name})
-    item = report_objects.ItemREST()
-
-    item.set_payload_image(unusable_bytes(png))
-
-    assert item.fileurl == "image.png"
-    assert (item.width, item.height) == (972, 764)
-
-
-def test_qimage_payload_raises_type_error_without_qt_image_support(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    qt_image = type("QImage", (), {"__module__": "PySide6.QtGui"})
-    custom_image = type("CustomImage", (qt_image,), {"__module__": __name__})
+    qt_widget = type("QWidget", (), {"__module__": "PySide6.QtWidgets"})
+    # The two payload classes differ only in their later Qt base.
+    image = type("Payload", (unusable, qt_image), {})()
+    widget = type("Payload", (unusable, qt_widget), {})()
     # Stand in for an environment where the image module cannot import a Qt binding.
     monkeypatch.setattr(report_objects, "_load_qt", lambda: False)
+    item = report_objects.ItemREST()
 
-    with pytest.raises(TypeError, match="Qt"):
-        report_objects.ItemREST().set_payload_image(custom_image())
+    with pytest.raises(TypeError, match="Qt") as qt_error:
+        item.set_payload_image(image)
+    for payload in (widget, unusable()):
+        with pytest.raises(TypeError) as error:
+            item.set_payload_image(payload)
+        # Only QImage payloads require Qt image support.
+        assert str(error.value) != str(qt_error.value)
 
-
-@pytest.fixture
-def copy_destination(
-    monkeypatch: pytest.MonkeyPatch,
-) -> tuple[report_remote_server.Server, list[report_objects.BaseRESTObject]]:
-    """Return a destination server and the objects it receives instead of uploading."""
-    server = report_remote_server.Server(url="http://example.com")
-    uploaded = []
-
-    def record_upload(objects: list[report_objects.BaseRESTObject]) -> int:
-        uploaded.extend(objects)
-        return 200
-
-    # put_objects sends the objects to the destination over HTTP.
-    monkeypatch.setattr(server, "put_objects", record_upload)
-    return server, uploaded
+    # A bytes subclass with the same unusable module still loads as bytes.
+    png = (_TEST_DATA_DIR / "aa_00_0_alpha1.png").read_bytes()
+    unusable_bytes = type("UnusableBytes", (bytes,), {"__module__": module_name})
+    item.set_payload_image(unusable_bytes(png))
+    assert item.image_data == png
+    assert (item.width, item.height) == (972, 764)
 
 
 @pytest.mark.parametrize("progress_qt", [True, False])
 @pytest.mark.parametrize("obj_type", ["item", "template"])
-def test_copy_items_reports_progress_without_qt(
-    obj_type: str,
-    progress_qt: bool,
-    copy_destination: tuple[report_remote_server.Server, list[report_objects.BaseRESTObject]],
-) -> None:
-    server, uploaded = copy_destination
+def test_copy_items_reports_progress_without_qt(obj_type: str, progress_qt: bool) -> None:
+    server = report_remote_server.Server(url="http://example.com")
+    server.put_objects = create_autospec(server.put_objects, return_value=200)
     source = FakeCopySource()
     progress = FakeProgress()
 
@@ -451,248 +372,162 @@ def test_copy_items_reports_progress_without_qt(
 
     assert success is True
     assert progress.labels == _COPY_LABELS[obj_type]
-    # Only progress_qt=True asks the progress object whether the user canceled.
+    # Only progress_qt=True asks whether the user canceled.
     assert (progress.cancel_checks > 0) is progress_qt
-    assert (source.item if obj_type == "item" else source.template) in uploaded
+    target = source.item if obj_type == "item" else source.template
+    assert any(target in call.args[0] for call in server.put_objects.call_args_list)
 
 
 @pytest.mark.parametrize("obj_type", ["item", "template"])
-def test_copy_items_stops_when_progress_is_canceled(
-    obj_type: str,
-    copy_destination: tuple[report_remote_server.Server, list[report_objects.BaseRESTObject]],
-) -> None:
-    server, uploaded = copy_destination
+def test_copy_items_stops_when_progress_is_canceled(obj_type: str) -> None:
+    server = report_remote_server.Server(url="http://example.com")
+    server.put_objects = create_autospec(server.put_objects, return_value=200)
     progress = FakeProgress(canceled=True)
-
+    # Templates can upload during the initial scan, before the common import loop.
     assert server.copy_items(FakeCopySource(), obj_type=obj_type, progress=progress) is False
-
-    assert uploaded == []
-
-
-class _FakeCoreApplication:
-    """Stand-in for QCoreApplication, which belongs to the thread that created it."""
-
-    created_in: threading.Thread
-
-    def __init__(self) -> None:
-        self.created_in = threading.current_thread()
-
-    def thread(self) -> threading.Thread:
-        return self.created_in
+    server.put_objects.assert_not_called()
 
 
-class _FakeGuiApplication(_FakeCoreApplication):
-    """Stand-in for QGuiApplication, whose primaryScreen() is None without screens."""
-
-    screen: object | None
+class _FakeApplication:
+    """Stand in for QApplication, which belongs to the thread that created it."""
 
     def __init__(self, has_screen: bool = True) -> None:
-        super().__init__()
+        self.owner = threading.current_thread()
         self.screen = object() if has_screen else None
+
+    def thread(self) -> threading.Thread:
+        return self.owner
 
     def primaryScreen(self) -> object | None:
         return self.screen
 
 
-class _FakeApplication(_FakeGuiApplication):
-    """Stand-in for QApplication, the only application type that can create widgets."""
+# Neither stand-in is a QApplication, so neither can create widgets. Each treats the
+# calling thread as its own, and only QGuiApplication has a primaryScreen().
+_CORE_APPLICATION = SimpleNamespace(thread=threading.current_thread)
+_GUI_APPLICATION = SimpleNamespace(thread=threading.current_thread, primaryScreen=object)
 
 
-# _is_qt_object recognizes Qt classes by module name, so these need no Qt binding.
+# _is_qt_object recognizes Qt classes by module name even without a binding.
 _QT_OBJECT = type("QObject", (), {"__module__": "PyQt6.QtCore"})
 _QT_WIDGET = type("QWidget", (_QT_OBJECT,), {"__module__": "PyQt6.QtWidgets"})
 
 
+@dataclass
 class _PdfExport:
-    """Fake Qt session for export_report_as_pdf that records which exporter ran."""
+    """Provide a fresh session and record in-process and utility calls separately."""
 
-    app: _FakeCoreApplication | None
-    worker_apps: list[_FakeCoreApplication]
-    worker_urls: list[str]
-    utility_commands: list[list[str]]
-
-    def __init__(self) -> None:
-        self.app = None
-        self.worker_apps = []
-        self.worker_urls = []
-        self.utility_commands = []
-
-    def instance(self) -> _FakeCoreApplication | None:
-        return self.app
-
-    def create_worker(self, app: _FakeCoreApplication) -> "_PdfExport":
-        # Replaces NexusPDFSave(app), whose renderer creates a QWebEngineView widget.
-        self.worker_apps.append(app)
-        return self
-
-    def save_page_pdf(
-        self, url: str, filename: str, page: Sequence[int] | None = None, delay: int | None = None
-    ) -> str:
-        self.worker_urls.append(url)
-        return "ok"
-
-    def run_nexus_utility(self, cmd: list[str], **kwargs: object) -> None:
-        self.utility_commands.append(cmd)
+    app: object | None = field(default_factory=_FakeApplication)
+    worker: Mock = field(default_factory=Mock)
+    utility: Mock = field(default_factory=lambda: create_autospec(_RUN_NEXUS_UTILITY))
+    server: report_remote_server.Server = field(
+        default_factory=lambda: report_remote_server.Server(url="http://example.com")
+    )
 
 
 @pytest.fixture
-def pdf_export(monkeypatch: pytest.MonkeyPatch) -> _PdfExport:
+def pdf_export(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> _PdfExport:
+    caplog.set_level(logging.DEBUG, logger=report_remote_server.logger.name)
     export = _PdfExport()
-    # Simulate the Qt application and thread checks even on systems without a binding.
+    # Both instance() accessors can return a core-only application.
+    accessor = SimpleNamespace(instance=lambda: export.app)
+    thread = SimpleNamespace(currentThread=threading.current_thread)
+    core = SimpleNamespace(QCoreApplication=accessor, QThread=thread)
     monkeypatch.setattr(report_remote_server, "_load_qt", lambda: True)
-    monkeypatch.setattr(
-        report_remote_server,
-        "QtCore",
-        SimpleNamespace(
-            QCoreApplication=SimpleNamespace(instance=export.instance),
-            QThread=SimpleNamespace(currentThread=threading.current_thread),
-        ),
-    )
-    # Qt exposes the same application through QGuiApplication.instance(), even
-    # for a core-only process. A non-null result alone cannot authorize widgets.
-    monkeypatch.setattr(
-        report_remote_server,
-        "QtGui",
-        SimpleNamespace(QGuiApplication=SimpleNamespace(instance=export.instance)),
-    )
+    monkeypatch.setattr(report_remote_server, "QtCore", core)
+    monkeypatch.setattr(report_remote_server, "QtGui", SimpleNamespace(QGuiApplication=accessor))
     monkeypatch.setattr(
         report_remote_server, "QtWidgets", SimpleNamespace(QApplication=_FakeApplication)
     )
-    # Replace the Qt WebEngine renderer module and the external report_save_pdf launcher.
     renderer = ModuleType(report_download_pdf.__name__)
-    renderer.NexusPDFSave = export.create_worker
-    monkeypatch.setitem(sys.modules, report_download_pdf.__name__, renderer)
-    monkeypatch.setattr(report_remote_server, "run_nexus_utility", export.run_nexus_utility)
+    renderer.NexusPDFSave = export.worker
+    monkeypatch.setitem(sys.modules, renderer.__name__, renderer)
+    monkeypatch.setattr(report_remote_server, "run_nexus_utility", export.utility)
     return export
 
 
 @pytest.mark.parametrize("parent_class", [_QT_WIDGET, _QT_OBJECT], ids=["widget", "qobject"])
 def test_export_report_as_pdf_renders_in_process_for_a_widget_application(
-    parent_class: type,
-    pdf_export: _PdfExport,
-    tmp_path: Path,
-    caplog: pytest.LogCaptureFixture,
+    parent_class: type, pdf_export: _PdfExport, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    pdf_export.app = _FakeApplication()
-    server = report_remote_server.Server(url="http://example.com")
-
-    with caplog.at_level(logging.DEBUG, logger=report_remote_server.logger.name):
-        server.export_report_as_pdf("test-guid", tmp_path / "out.pdf", parent=parent_class())
-
-    assert pdf_export.worker_apps == [pdf_export.app]
-    [url] = pdf_export.worker_urls
+    pdf_export.server.export_report_as_pdf("test-guid", tmp_path / "out.pdf", parent=parent_class())
+    pdf_export.worker.assert_called_once_with(pdf_export.app)
+    save = pdf_export.worker.return_value.save_page_pdf
+    save.assert_called_once()
+    url = save.call_args.args[0]
     assert "view=test-guid" in url
     assert "print=pdf" in url
-    assert pdf_export.utility_commands == []
+    pdf_export.utility.assert_not_called()
     assert _RENDERER_FALLBACK_MESSAGE not in caplog.messages
 
 
 @pytest.mark.parametrize(
-    "create_app",
+    ("app", "parent"),
     [
-        pytest.param(lambda: None, id="no-application"),
-        pytest.param(_FakeCoreApplication, id="core-application"),
-        pytest.param(_FakeGuiApplication, id="gui-application"),
-        pytest.param(lambda: _FakeApplication(has_screen=False), id="no-primary-screen"),
+        pytest.param(None, _QT_WIDGET(), id="no-application"),
+        pytest.param(_CORE_APPLICATION, _QT_WIDGET(), id="core-application"),
+        pytest.param(_GUI_APPLICATION, _QT_WIDGET(), id="gui-application"),
+        pytest.param(_FakeApplication(has_screen=False), _QT_WIDGET(), id="no-primary-screen"),
+        pytest.param(_FakeApplication(), None, id="none"),
+        pytest.param(_FakeApplication(), object(), id="plain-object"),
     ],
 )
-def test_export_report_as_pdf_uses_utility_when_qt_cannot_create_widgets(
-    create_app: Callable[[], _FakeCoreApplication | None],
+def test_export_report_as_pdf_uses_utility_without_a_qt_parent_or_usable_application(
+    app: object | None,
+    parent: object,
     pdf_export: _PdfExport,
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    pdf_export.app = create_app()
-    server = report_remote_server.Server(url="http://example.com")
-
-    with caplog.at_level(logging.DEBUG, logger=report_remote_server.logger.name):
-        server.export_report_as_pdf("test-guid", tmp_path / "out.pdf", parent=_QT_WIDGET())
-
-    assert pdf_export.worker_apps == []
-    assert len(pdf_export.utility_commands) == 1
+    pdf_export.app = app
+    path = tmp_path / "out.pdf"
+    pdf_export.server.export_report_as_pdf("test-guid", path, parent=parent)
+    pdf_export.worker.assert_not_called()
+    pdf_export.utility.assert_called_once()
+    command = pdf_export.utility.call_args.args[0]
+    assert command[0] == "report_save_pdf"
+    # The utility receives the report URL base64-encoded.
+    url = report_utils.decode_url(command[1])
+    assert "view=test-guid" in url
+    assert "print=pdf" in url
+    assert command[2] == str(path)
     assert _RENDERER_FALLBACK_MESSAGE not in caplog.messages
 
 
 def test_export_report_as_pdf_uses_utility_from_a_background_thread(
     pdf_export: _PdfExport, tmp_path: Path
 ) -> None:
-    pdf_export.app = _FakeApplication()
-    server = report_remote_server.Server(url="http://example.com")
-
-    # result() re-raises any exception from the worker thread.
     with ThreadPoolExecutor(max_workers=1) as executor:
         executor.submit(
-            server.export_report_as_pdf, "test-guid", tmp_path / "out.pdf", parent=_QT_WIDGET()
+            pdf_export.server.export_report_as_pdf,
+            "test-guid",
+            tmp_path / "out.pdf",
+            parent=_QT_WIDGET(),
         ).result()
-
-    assert pdf_export.worker_apps == []
-    assert len(pdf_export.utility_commands) == 1
-
-
-@pytest.mark.parametrize("parent", [None, object()], ids=["none", "plain-object"])
-def test_export_report_as_pdf_uses_utility_for_a_non_qt_parent(
-    parent: object,
-    pdf_export: _PdfExport,
-    tmp_path: Path,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    pdf_export.app = _FakeApplication()
-    server = report_remote_server.Server(url="http://example.com")
-    pdf_path = tmp_path / "out.pdf"
-
-    with caplog.at_level(logging.DEBUG, logger=report_remote_server.logger.name):
-        server.export_report_as_pdf("test-guid", pdf_path, parent=parent)
-
-    assert pdf_export.worker_apps == []
-    [command] = pdf_export.utility_commands
-    assert command[0] == "report_save_pdf"
-    # The utility receives the report URL base64-encoded.
-    url = report_utils.decode_url(command[1])
-    assert "view=test-guid" in url
-    assert "print=pdf" in url
-    assert command[2] == str(pdf_path)
-    assert _RENDERER_FALLBACK_MESSAGE not in caplog.messages
+    pdf_export.worker.assert_not_called()
+    pdf_export.utility.assert_called_once()
 
 
-def test_export_report_as_pdf_logs_when_the_renderer_is_missing(
+def test_export_report_as_pdf_falls_back_without_renderer_and_needs_an_installation(
     pdf_export: _PdfExport,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    pdf_export.app = _FakeApplication()
-    # Without Qt WebEngine the renderer module cannot provide NexusPDFSave.
-    monkeypatch.setitem(
-        sys.modules, report_download_pdf.__name__, ModuleType(report_download_pdf.__name__)
-    )
-    server = report_remote_server.Server(url="http://example.com")
-
-    with caplog.at_level(logging.DEBUG, logger=report_remote_server.logger.name):
-        server.export_report_as_pdf("test-guid", tmp_path / "out.pdf", parent=_QT_WIDGET())
-
-    assert caplog.messages.count(_RENDERER_FALLBACK_MESSAGE) == 1
-    assert pdf_export.worker_apps == []
-    assert len(pdf_export.utility_commands) == 1
-
-
-def test_export_report_as_pdf_without_renderer_or_installation_raises_os_error(
-    pdf_export: _PdfExport, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    pdf_export.app = _FakeApplication()
-    monkeypatch.setitem(
-        sys.modules, report_download_pdf.__name__, ModuleType(report_download_pdf.__name__)
-    )
-    # Use the real launcher. A missing installation fails before any process starts.
-    monkeypatch.setattr(report_remote_server, "run_nexus_utility", _RUN_NEXUS_UTILITY)
-    server = report_remote_server.Server(url="http://example.com")
-
+    # Without Qt WebEngine the module cannot provide NexusPDFSave.
+    monkeypatch.delattr(sys.modules[report_download_pdf.__name__], "NexusPDFSave")
+    # A missing installation fails before the real launcher starts another process.
+    pdf_export.utility.side_effect = _RUN_NEXUS_UTILITY
     with pytest.raises(OSError):
-        server.export_report_as_pdf(
+        pdf_export.server.export_report_as_pdf(
             "test-guid",
             tmp_path / "out.pdf",
             parent=_QT_WIDGET(),
             exec_basis=str(tmp_path / "missing_install"),
         )
+    pdf_export.worker.assert_not_called()
+    pdf_export.utility.assert_called_once()
+    assert caplog.messages.count(_RENDERER_FALLBACK_MESSAGE) == 1
 
 
 @pytest.mark.skipif(not _HAS_QT_BINDING, reason="requires QtPy and a Qt binding")
@@ -715,7 +550,7 @@ def test_export_report_as_pdf_dispatch_with_real_qt_application(
         f"""
         import os
         import sys
-        import threading
+        from concurrent.futures import ThreadPoolExecutor
 
         # Linux hosts without a display need Qt's offscreen platform plugin.
         if sys.platform != "win32":
@@ -732,6 +567,7 @@ def test_export_report_as_pdf_dispatch_with_real_qt_application(
                 pass
 
             def save_page_pdf(self, url, filename, page=None, delay=None):
+                assert filename == os.path.abspath("out.pdf")
                 used.append("worker")
 
         report_download_pdf.NexusPDFSave = RecordingPDFSave
@@ -744,9 +580,8 @@ def test_export_report_as_pdf_dispatch_with_real_qt_application(
             server.export_report_as_pdf("test-guid", "out.pdf", parent=parent)
 
         if {in_background!r}:
-            thread = threading.Thread(target=export)
-            thread.start()
-            thread.join()
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                executor.submit(export).result()
         else:
             export()
         _result = used

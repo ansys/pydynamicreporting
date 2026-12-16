@@ -33,7 +33,7 @@ import requests
 from ansys.dynamicreporting.core import Item, Service
 from ansys.dynamicreporting.core.utils import report_objects as ro
 from ansys.dynamicreporting.core.utils.report_remote_server import Server
-from tests.lazy_qt_helpers import image_payload, make_png
+from tests.lazy_qt_helpers import image_payload, make_png_row
 
 _TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data"
 
@@ -125,7 +125,7 @@ def test_create_img_stores_16_bit_png_unchanged(
     adr_service_create: Service, tmp_path: Path, source: str
 ) -> None:
     # 2 x 1 RGBA samples above 255, which an 8-bit re-encoding would lose.
-    png = make_png(2, 1, 16, 6, [31802, 30827, 65535, 1, 0, 1, 2, 3])
+    png = make_png_row(2, 16, 6, [31802, 30827, 65535, 1, 0, 1, 2, 3])
     my_img = adr_service_create.create_item()
 
     my_img.item_image = image_payload(source, png, tmp_path, ".png")
