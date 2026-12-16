@@ -51,6 +51,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   creating the database, `media_directory` or `static_directory` folder raised
   `FileExistsError` or another `OSError`.
 - Template imports raise `JSONImportError` when a template `name` is not a string.
+- `ItemREST.set_payload_image` now raises `ValueError` for empty, invalid or truncated
+  image data and `TypeError` for unsupported input types. Update handlers that caught
+  `AttributeError` or `OSError` for these inputs. Errors accessing the input file still
+  raise the original exceptions.
+- `ItemREST.set_payload_image` now raises `OSError` if it cannot save or read the
+  temporary file for an `enve.image`. With Qt available, this failure previously
+  returned silently.
 
 ### Deprecated
 

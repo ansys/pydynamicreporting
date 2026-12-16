@@ -193,10 +193,13 @@ query 'print=pdf' included in the report URL.
 
 Input arguments:
 
--  report guid (string) - the guid of the report to be saved as PDF.
+-  report_guid (string) - the GUID of the report to save.
 -  file_name (string) - the name of the target PDF file.
--  delay (int) - number of milliseconds to wait for the report to load
-   before downloading it. Default is 5000ms. Optional.
+-  parent (Qt object) - an object from the calling Qt application, such
+   as a widget, that requests rendering in the calling process.
+   Optional.
+-  delay (int) - milliseconds to wait for the report to load. Omit
+   this argument to use the renderer's default, normally 5000 ms.
 
 Various data items and report templates will behave differently when
 printing:
