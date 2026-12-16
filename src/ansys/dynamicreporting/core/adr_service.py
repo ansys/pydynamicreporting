@@ -57,7 +57,7 @@ from .adr_item import Item
 from .adr_report import Report
 from .adr_utils import build_query_url, check_filter, dict_items, get_logger, in_ipynb, type_maps
 from .compatibility import get_compatibility_warning_for_install_version
-from .common_utils import resolve_install_info
+from .common_utils import resolve_install_info, warn_deprecated
 from .constants import DOCKER_DEFAULT_PORT
 from .docker_support import DockerLauncher
 from .exceptions import (
@@ -1040,12 +1040,135 @@ class Service:
             self.logger.warning("Invalid input: r_type needs to be name or report")
         return r_list
 
+    def import_templates_from_json(self, document: str | Path | dict) -> int:
+        """Import a report's template tree from a JSON document into the connected service.
+
+        .. note::
+
+           **Beta.** The document format and this API may change in a future
+           release.
+
+        The document is the one :meth:`import_items_from_json` reads. Its
+        ``templates`` section lists the templates; each names itself with
+        ``id`` and points to its ``parent`` and ``children`` by ``id``. The
+        document must describe a single report tree. Items in the same document
+        are ignored; import them with :meth:`import_items_from_json`.
+
+        The imported report keeps its name, even if the service already has a
+        report with that name.
+
+        Parameters
+        ----------
+        document : str, pathlib.Path, or dict
+            Path to the JSON document, or the already-decoded document, for
+            example from :meth:`export_templates_to_dict`.
+
+        Returns
+        -------
+        int
+            Number of templates created.
+
+        Raises
+        ------
+        InvalidPath
+            If the JSON file is missing or can't be read.
+        JSONImportError
+            If the document or any of its templates is invalid, or the templates
+            can't be saved.
+        ConnectionToServiceError
+            If the service is not connected.
+
+        Examples
+        --------
+        ::
+
+            import ansys.dynamicreporting.core as adr
+
+            adr_service = adr.Service(ansys_installation=r'C:\\Program Files\\ANSYS Inc\\v261')
+            adr_service.connect(url='http://localhost:8020', username = "admin", password = "mypassword")
+            count = adr_service.import_templates_from_json(r'C:\\tmp\\my_report.json')
+        """
+        if self.serverobj is None:
+            self.logger.error("Error: no connection to any service")
+            raise ConnectionToServiceError
+        # Imported here so that importing the package doesn't load the import code.
+        from .utils.json_import import load_template_document
+
+        templates = load_template_document(document, self.logger)
+        if not templates:
+            return 0
+        try:
+            self._load_templates(templates)
+        except JSONImportError:
+            raise
+        except Exception as exc:
+            # The template loader reports invalid templates with several exception
+            # types; the import reports them all as a JSONImportError, like the item import.
+            raise JSONImportError(extra_detail=str(exc)) from exc
+        return len(templates)
+
+    def export_templates_to_dict(self, report_name: str) -> dict:
+        """Export a report's template tree as a JSON import document.
+
+        .. note::
+
+           **Beta.** The document format and this API may change in a future
+           release.
+
+        Parameters
+        ----------
+        report_name : str
+            Name of the top-level report.
+
+        Returns
+        -------
+        dict
+            The document, which :meth:`import_templates_from_json` reads.
+
+        Raises
+        ------
+        ConnectionToServiceError
+            If the service is not connected.
+        MissingReportError
+            If the service has no report with this name.
+        """
+        return self.get_report(report_name).export_templates_to_dict()
+
+    def export_templates_to_json(self, report_name: str, filename: str | os.PathLike) -> None:
+        """Export a report's template tree to a JSON import document file.
+
+        .. note::
+
+           **Beta.** The document format and this API may change in a future
+           release.
+
+        Parameters
+        ----------
+        report_name : str
+            Name of the top-level report.
+        filename : str or os.PathLike
+            Path of the JSON file. An existing file is replaced.
+
+        Raises
+        ------
+        ConnectionToServiceError
+            If the service is not connected.
+        MissingReportError
+            If the service has no report with this name.
+        """
+        self.get_report(report_name).export_templates_to_json(filename)
+
     def load_templates(self, json_file_path: str) -> None:
         """
         Load templates given a JSON-formatted file.
         There will be some interactive inputs if required.
         The root template keeps the name it has in the file, even if a report with that
         name already exists.
+
+        .. deprecated:: 1.1.0
+            Use :meth:`import_templates_from_json`, which reads the versioned JSON
+            import document. This method and the template format it reads will
+            be removed in 2.0.
 
         Parameters
         ----------
@@ -1072,6 +1195,12 @@ class Service:
             adr_service.connect(url='http://localhost:8020', username = "admin", password = "mypassword")
             adr_service.load_templates(r'C:\\tmp\\my_json_file.json')
         """
+        warn_deprecated(
+            "'Service.load_templates'",
+            "'Service.import_templates_from_json'",
+            since="1.1.0",
+            removed_in="2.0",
+        )
         try:
             with open(json_file_path, encoding="utf-8") as file:
                 templates_json = json.load(file)
@@ -1085,13 +1214,28 @@ class Service:
             ) from exc
 
         try:
-            self.serverobj.load_templates(templates_json, self.logger)
+            self._load_templates(templates_json)
         except JSONImportError as e:
             self.logger.error(
                 "The loaded JSON file does not conform to the schema!\nPlease check your JSON file.\n"
                 f"Error details: {e}"
             )
             raise
+
+    def _load_templates(self, templates_json: dict) -> None:
+        """Load a template tree into the connected service.
+
+        The root keeps its name, even if a report already has it. The low-level
+        loader checks the whole tree first and removes what it uploaded if the
+        upload fails.
+
+        Parameters
+        ----------
+        templates_json : dict
+            Each template's ``id`` mapped to its other keys.
+        """
+        # The private loader: the public one is deprecated.
+        self.serverobj._load_templates(templates_json, self.logger)
 
     def __checkport__(self):
         """

@@ -48,7 +48,12 @@ import warnings
 import webbrowser
 
 from ansys.dynamicreporting.core.adr_utils import build_query_url, in_ipynb
-from ansys.dynamicreporting.core.common_utils import PDFPageSize
+from ansys.dynamicreporting.core.common_utils import (
+    PDFPageSize,
+    renamed_parameter,
+    warn_deprecated,
+)
+from ansys.dynamicreporting.core.exceptions import ConnectionToServiceError
 from ansys.dynamicreporting.core.utils import report_objects
 
 LOGGER = logging.getLogger(__name__)
@@ -635,9 +640,10 @@ class Report:
             iframe = None
         return iframe
 
+    @renamed_parameter("file_name", "filename", since="1.1.0", removed_in="2.0")
     def export_pdf(
         self,
-        file_name: str = "",
+        filename: str = "",
         query_params: dict | None = None,
         item_filter: str | None = None,
         page: list | None = None,
@@ -649,8 +655,12 @@ class Report:
 
         Parameters
         ----------
-        file_name : str
+        filename : str
             Path and filename for the PDF file to export.
+
+            .. versionchanged:: 1.1.0
+                Renamed from ``file_name``, which still works as a deprecated
+                keyword until 2.0.
         query_params : dict, optional
             Dictionary for parameters to apply to report template. Default: None
         item_filter: str, optional
@@ -678,7 +688,7 @@ class Report:
             adr_service = adr.Service(ansys_installation = r'C:\\Program Files\\ANSYS Inc\\v261')
             ret = adr_service.connect()
             my_report = adr_service.get_report(report_name = "My Top Report")
-            succ = my_report.export_pdf(file_name=r'D:\\tmp\\myreport.pdf', query_params = {"colormode": "dark"})
+            succ = my_report.export_pdf(filename=r'D:\\tmp\\myreport.pdf', query_params = {"colormode": "dark"})
             succ2 = my_report.export_pdf(filename=r'D:\\tmp\\onlyimages.pdf', item_filter = 'A|i_type|cont|image;')
         """
         success = False  # pragma: no cover
@@ -694,7 +704,7 @@ class Report:
                 query_params = {}
             self.service.serverobj.export_report_as_pdf(
                 report_guid=self.report.guid,
-                file_name=file_name,
+                filename=filename,
                 query=query_params,
                 item_filter=item_filter,
                 page=page,
@@ -710,7 +720,8 @@ class Report:
             # the boolean return value.
             failure_message = f"Can not export pdf report: {str(e)}"
             report_logger.error(failure_message)
-            warnings.warn(failure_message, UserWarning, stacklevel=2)
+            # 3, not 2: the renamed_parameter decorator adds a frame above this method.
+            warnings.warn(failure_message, UserWarning, stacklevel=3)
         return success
 
     def export_html(
@@ -787,9 +798,10 @@ class Report:
             warnings.warn(failure_message, UserWarning, stacklevel=2)
         return success
 
+    @renamed_parameter("file_name", "filename", since="1.1.0", removed_in="2.0")
     def export_browser_pdf(
         self,
-        file_name: str,
+        filename: str,
         *,
         query_params: dict | None = None,
         item_filter: str | None = None,
@@ -814,8 +826,12 @@ class Report:
 
         Parameters
         ----------
-        file_name : str
+        filename : str
             Path and filename for the PDF file to export.
+
+            .. versionchanged:: 1.1.0
+                Renamed from ``file_name``, which still works as a deprecated
+                keyword until 2.0.
         query_params : dict, optional
             Dictionary for parameters to apply to the report template.
             These values are forwarded as report-generation URL
@@ -857,7 +873,7 @@ class Report:
             adr_service = adr.Service(ansys_installation = r'C:\\Program Files\\ANSYS Inc\\v271')
             ret = adr_service.connect(url = "http://localhost:8000", username = "nexus", password = "cei")
             my_report = adr_service.get_report(report_name = "My Top Report")
-            succ = my_report.export_browser_pdf(file_name = r'D:\\tmp\\myreport.pdf', query_params = {"colormode": "dark"}, landscape = True)
+            succ = my_report.export_browser_pdf(filename = r'D:\\tmp\\myreport.pdf', query_params = {"colormode": "dark"}, landscape = True)
         """
         report_logger = self._get_report_logger()
         if self.service is None:
@@ -871,7 +887,7 @@ class Report:
                 query_params = {}
             self.service.serverobj.export_report_as_browser_pdf(
                 self.report.guid,
-                file_name,
+                filename,
                 query=query_params,
                 item_filter=item_filter,
                 landscape=landscape,
@@ -892,12 +908,74 @@ class Report:
             # readiness step timed out) to a caller who only checks the boolean return value.
             failure_message = f"Can not export browser pdf report: {str(e)}"
             report_logger.error(failure_message)
-            warnings.warn(failure_message, UserWarning, stacklevel=2)
+            # 3, not 2: the renamed_parameter decorator adds a frame above this method.
+            warnings.warn(failure_message, UserWarning, stacklevel=3)
             return False
+
+    def export_templates_to_dict(self) -> dict:
+        """Export this report's template tree as a JSON import document.
+
+        .. note::
+
+           **Beta.** The document format and this API may change in a future
+           release.
+
+        Returns
+        -------
+        dict
+            The document, which :meth:`Service.import_templates_from_json` reads.
+
+        Raises
+        ------
+        ConnectionToServiceError
+            If the report is not connected to a service.
+        """
+        if self.service is None or self.service.serverobj is None:
+            self._get_report_logger().error("No connection to any server")
+            raise ConnectionToServiceError
+        return self.service.serverobj.export_templates_to_dict(self.report.guid)
+
+    def export_templates_to_json(self, filename: str | os.PathLike) -> None:
+        """Export this report's template tree to a JSON import document file.
+
+        .. note::
+
+           **Beta.** The document format and this API may change in a future
+           release.
+
+        Parameters
+        ----------
+        filename : str or os.PathLike
+            Path of the JSON file. An existing file is replaced.
+
+        Raises
+        ------
+        ConnectionToServiceError
+            If the report is not connected to a service.
+
+        Examples
+        --------
+        ::
+
+            import ansys.dynamicreporting.core as adr
+            adr_service = adr.Service(ansys_installation=r'C:\\Program Files\\ANSYS Inc\\v261')
+            adr_service.connect(url='http://localhost:8020', username = "admin", password = "mypassword")
+            report = adr_service.get_report(report_name="my_report_name")
+            report.export_templates_to_json(r'C:\\tmp\\my_report.json')
+        """
+        # Imported here so that importing the package doesn't load the import code.
+        from ansys.dynamicreporting.core.utils.json_import import save_document
+
+        save_document(self.export_templates_to_dict(), filename)
 
     def export_json(self, json_file_path: str) -> None:
         """
         Export this report to a JSON-formatted file.
+
+        .. deprecated:: 1.1.0
+            Use :meth:`export_templates_to_json`, which writes the versioned JSON
+            import document. This method and the template format it writes will
+            be removed in 2.0.
 
         Parameters
         ----------
@@ -919,8 +997,14 @@ class Report:
             report = adr_service.get_report(report_name="my_report_name")
             report.export_json(r'C:\\tmp\\my_json_file.json')
         """
+        warn_deprecated(
+            "'Report.export_json'",
+            "'Report.export_templates_to_json'",
+            since="1.1.0",
+            removed_in="2.0",
+        )
         try:
-            self.service.serverobj.store_json(self.report.guid, json_file_path)
+            self.service.serverobj._store_json(self.report.guid, json_file_path)
         except Exception as e:
             self.service.logger.error(
                 f"Exporting to JSON terminated for report: {self.report_name}\nError details: {e}"

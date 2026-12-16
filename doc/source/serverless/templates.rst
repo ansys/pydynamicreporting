@@ -99,8 +99,8 @@ Common methods include:
 - ``set_property(props_dict)``: Replace the “properties” dictionary.
 - ``add_property(props_dict)``: Add/update keys within the “properties” dictionary.
 - ``render(context=None, item_filter="", request=None)``: Render the template to HTML string.
-- ``to_dict()``: Returns a JSON-serializable dictionary of the full template tree.
-- ``to_json(filename)``: Store the template as a JSON file. Only allow this action if this template is a root template.
+- ``export_templates_to_dict()``: Return the full template tree as a JSON import document (a dictionary). Only root templates can be exported.
+- ``export_templates_to_json(filename)``: Write the full template tree to a JSON import document file. Only root templates can be exported.
 - ``reorder_child(target_child_template, new_position_index)``: Reorder the target template in the `children` list to the specified position.
 
 Template Parameters
@@ -288,25 +288,33 @@ Example: Creating a Nested Template Structure
     results_panel.set_filter("A|i_tags|cont|section=results;")
     results_panel.save()
 
-Loading Templates from a JSON file
-----------------------------------
+Importing and Exporting Templates as JSON
+-----------------------------------------
 
-You can load a report with multiple templates from a JSON file, such as one
-written by ``to_json``.
+You can import a report with multiple templates from a JSON import document,
+and export a report to one. The import returns the number of templates it
+created. For the document format, see :ref:`ref_json_import_guide`.
 
 .. code-block:: python
 
-    adr.load_templates_from_file("my_report.json")
+    count = adr.import_templates_from_json("my_report.json")
 
-In the file, each template is stored under a label such as ``Template_0``.
-Labels only link parents and children within the file, and any unique string
-works. They are not stored: every imported template gets a new GUID.
+    # Export from the root template...
+    report = adr.get_report(name="Wing Simulation Report")
+    report.export_templates_to_json("wing_report.json")
 
-The whole file is checked before anything is saved. It must have exactly one
+    # ...or let ADR find the report with the same keyword arguments as get_report().
+    adr.export_templates_to_json("wing_report.json", name="Wing Simulation Report")
+
+In the document, each template has an ``id`` such as ``Template_0``. Ids only
+link parents and children within the document, and any unique string works.
+They are not stored: every imported template gets a new GUID.
+
+The whole document is checked before anything is saved. It must have exactly one
 root template, every ``parent`` and ``children`` entry must name a template in
-the file, each template must be listed once under its parent, and the tree must
-not contain a cycle. The templates are then saved together: if any of them fails,
-nothing from the file is kept.
+the document, each template must be listed once under its parent, and the tree
+must not contain a cycle. The templates are then saved together: if any of them
+fails, nothing from the document is kept.
 
 Every failure raises ``JSONImportError``, an ``ADRException``. When another error
 caused it, such as an invalid ``sort_selection`` value, that error is available
@@ -317,9 +325,14 @@ as ``__cause__``.
     from ansys.dynamicreporting.core.exceptions import JSONImportError
 
     try:
-        adr.load_templates_from_file("my_report.json")
+        adr.import_templates_from_json("my_report.json")
     except JSONImportError as error:
         print(error, error.__cause__)
+
+The ``load_templates_from_file()``, ``load_templates()``, ``to_dict()``, and
+``to_json()`` methods, and the JSON format they use, are deprecated since 1.1.0
+and will be removed in 2.0. The guide describes how to convert a file in that
+format.
 
 ``TemplateEditorJSONLoadingError`` from
 ``ansys.dynamicreporting.core.utils.exceptions`` is deprecated. Importing it

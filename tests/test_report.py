@@ -182,12 +182,14 @@ def test_export_pdf_returns_false_on_failure(tmp_path, monkeypatch) -> None:
 
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
-        success = my_report.export_pdf(file_name=str(tmp_path / "report.pdf"))
+        success = my_report.export_pdf(filename=str(tmp_path / "report.pdf"))
 
     assert success is False
     assert len(w) == 1
     assert issubclass(w[-1].category, UserWarning)
     assert "Simulated pdf export failure" in str(w[-1].message)
+    # The warning points at the caller, not at the renamed_parameter decorator.
+    assert w[-1].filename == __file__
 
 
 @pytest.mark.ado_test
@@ -198,7 +200,7 @@ def test_save_as_pdf(adr_service_query, request, get_exec) -> None:
         try:
             my_report = adr_service_query.get_report(report_name="My Top Report")
             pdf_file = os.path.join(request.fspath.dirname, "again_mytest")
-            success = my_report.export_pdf(file_name=pdf_file)
+            success = my_report.export_pdf(filename=pdf_file)
         except Exception as e:
             print(f"Exception received: {str(e)}")
             success = False
@@ -215,7 +217,7 @@ def test_save_as_pdf_with_filter(adr_service_query, request, get_exec) -> None:
         try:
             my_report = adr_service_query.get_report(report_name="My Top Report")
             pdf_file = os.path.join(request.fspath.dirname, "again_mytest_filter")
-            success = my_report.export_pdf(file_name=pdf_file, item_filter="A|i_type|cont|image;")
+            success = my_report.export_pdf(filename=pdf_file, item_filter="A|i_type|cont|image;")
         except Exception as e:
             print(f"Exception received: {str(e)}")
             success = False
@@ -228,9 +230,9 @@ def test_export_browser_pdf_forwards_options(tmp_path, monkeypatch) -> None:
     """Keep the public Report facade lossless across the server export boundary."""
     captured: dict[str, object] = {}
 
-    def fake_export_report_as_browser_pdf(report_guid, file_name, **kwargs):
+    def fake_export_report_as_browser_pdf(report_guid, filename, **kwargs):
         captured["report_guid"] = report_guid
-        captured["file_name"] = file_name
+        captured["filename"] = filename
         captured.update(kwargs)
 
     serverobj = SimpleNamespace()
@@ -251,7 +253,7 @@ def test_export_browser_pdf_forwards_options(tmp_path, monkeypatch) -> None:
     output_file = tmp_path / "browser-report.pdf"
     margins = {"top": "8mm", "right": "14mm", "bottom": "8mm", "left": "14mm"}
     success = my_report.export_browser_pdf(
-        file_name=str(output_file),
+        filename=str(output_file),
         query_params={"colormode": "dark"},
         item_filter="A|i_tags|cont|dp=dp227;",
         landscape=True,
@@ -266,7 +268,7 @@ def test_export_browser_pdf_forwards_options(tmp_path, monkeypatch) -> None:
     # enforced by the renderer rather than silently rewriting public inputs here.
     assert success is True
     assert captured["report_guid"] == "report-guid"
-    assert captured["file_name"] == str(output_file)
+    assert captured["filename"] == str(output_file)
     assert captured["query"] == {"colormode": "dark"}
     assert captured["item_filter"] == "A|i_tags|cont|dp=dp227;"
     assert captured["landscape"] is True
@@ -280,7 +282,7 @@ def test_export_browser_pdf_forwards_options(tmp_path, monkeypatch) -> None:
 
 
 def test_export_browser_pdf_returns_false_on_failure(tmp_path, monkeypatch) -> None:
-    def fake_export_report_as_browser_pdf(report_guid, file_name, **kwargs):
+    def fake_export_report_as_browser_pdf(report_guid, filename, **kwargs):
         raise RuntimeError("Simulated browser export failure")
 
     serverobj = SimpleNamespace()
@@ -297,7 +299,7 @@ def test_export_browser_pdf_returns_false_on_failure(tmp_path, monkeypatch) -> N
         service=service, report_name="My Top Report", report_obj=SimpleNamespace(guid="report-guid")
     )
 
-    success = my_report.export_browser_pdf(file_name=str(tmp_path / "browser-report.pdf"))
+    success = my_report.export_browser_pdf(filename=str(tmp_path / "browser-report.pdf"))
 
     assert success is False
 
@@ -311,7 +313,7 @@ def test_export_browser_pdf_warns_with_specific_readiness_failure_reason(
     # sees a boolean return value.
     failure_reason = "Browser PDF rendering failed: Plotly charts timed out after 120.0s"
 
-    def fake_export_report_as_browser_pdf(report_guid, file_name, **kwargs):
+    def fake_export_report_as_browser_pdf(report_guid, filename, **kwargs):
         raise ADRException(failure_reason)
 
     serverobj = SimpleNamespace()
@@ -331,13 +333,15 @@ def test_export_browser_pdf_warns_with_specific_readiness_failure_reason(
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         success = my_report.export_browser_pdf(
-            file_name=str(tmp_path / "browser-report.pdf"), render_timeout=120.0
+            filename=str(tmp_path / "browser-report.pdf"), render_timeout=120.0
         )
 
     assert success is False
     assert len(w) == 1
     assert issubclass(w[-1].category, UserWarning)
     assert failure_reason in str(w[-1].message)
+    # The warning points at the caller, not at the renamed_parameter decorator.
+    assert w[-1].filename == __file__
 
 
 def test_export_browser_pdf_returns_false_without_service(tmp_path) -> None:
@@ -345,7 +349,7 @@ def test_export_browser_pdf_returns_false_without_service(tmp_path) -> None:
         service=None, report_name="My Top Report", report_obj=SimpleNamespace(guid="report-guid")
     )
 
-    success = my_report.export_browser_pdf(file_name=str(tmp_path / "browser-report.pdf"))
+    success = my_report.export_browser_pdf(filename=str(tmp_path / "browser-report.pdf"))
 
     assert success is False
 
@@ -356,7 +360,7 @@ def test_export_browser_pdf_returns_false_without_serverobj(tmp_path) -> None:
         service=service, report_name="My Top Report", report_obj=SimpleNamespace(guid="report-guid")
     )
 
-    success = my_report.export_browser_pdf(file_name=str(tmp_path / "browser-report.pdf"))
+    success = my_report.export_browser_pdf(filename=str(tmp_path / "browser-report.pdf"))
 
     assert success is False
 

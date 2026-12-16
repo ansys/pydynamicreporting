@@ -52,7 +52,7 @@ def test_importing_the_package_does_not_load_the_import_machinery():
         "import sys; "
         "import ansys.dynamicreporting.core; "
         "import ansys.dynamicreporting.core.serverless; "
-        "print([n for n in sys.modules if 'json_item_import' in n])"
+        "print([n for n in sys.modules if 'json_import' in n])"
     )
     completed = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, check=True
