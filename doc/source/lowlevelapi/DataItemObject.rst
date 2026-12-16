@@ -173,9 +173,14 @@ attach it separately as a file item.
 
 The method raises ``ValueError`` for empty, invalid or truncated image
 data or an unsupported file extension. Unsupported input types raise
-``TypeError``. File access errors such as ``FileNotFoundError`` and
-``PermissionError`` propagate to the caller. If the method cannot save
-an ``enve.image`` to a temporary file or read it back, it raises ``OSError``.
+``TypeError``.
+
+If the file does not exist, the method raises ``FileNotFoundError``.
+If you do not have permission to read the file, it raises
+``PermissionError``.
+
+If the method cannot save an ``enve.image`` to a temporary file or read
+it back, it raises ``OSError``.
 
 
 None Item
