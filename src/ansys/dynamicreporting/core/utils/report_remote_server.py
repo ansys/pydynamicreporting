@@ -21,7 +21,7 @@
 # SOFTWARE.
 
 import collections
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 import configparser
 import functools
 import hashlib
@@ -70,6 +70,11 @@ has_qt = False
 
 logger = logging.getLogger("ansys.dynamicreporting.core")
 logging.getLogger("urllib3.connectionpool").setLevel(logging.CRITICAL)
+
+# The collections ItemREST.categories accepts: category names or ItemCategoryREST
+# objects in a list, tuple or set. A bare string is not a collection of categories.
+_ItemCategory = str | report_objects.ItemCategoryREST
+_ItemCategories = list[_ItemCategory] | tuple[_ItemCategory, ...] | set[_ItemCategory]
 
 
 @functools.lru_cache(maxsize=1)
@@ -690,13 +695,17 @@ class Server:
     # this method will copy all of the object (obj_type=class) that
     # match the passed query into this (self) database...
     # Allowed obj_type are "item", "template"...
-    # the progress object must implement the QtProgressDialog interface methods:
-    # setLabelText(), setMaximum(), setValue()
-    # if progress_qt is True, text strings will be translated, etc.  Otherwise,
-    # the same method are called, but w/o Qt use.
+    # the progress object must implement the QProgressDialog interface methods:
+    # setLabelText(), setMaximum(), setValue() (and wasCanceled() when progress_qt is True).
     def copy_items(
-        self, source, obj_type="item", query=None, progress=None, categories=None, progress_qt=True
-    ):
+        self,
+        source: "Server",
+        obj_type: str = "item",
+        query: str | None = None,
+        progress: object = None,
+        categories: _ItemCategories | None = None,
+        progress_qt: bool = True,
+    ) -> bool:
         copy_list = []
         # get the items to copy...
         if obj_type == "item":
@@ -715,10 +724,7 @@ class Server:
             nobjs = len(dataset_set) + len(session_set)
             n = 0
             if progress:
-                text = "Scanning datasets..."
-                if progress_qt:
-                    text = "Scanning datasets..."
-                progress.setLabelText(text)
+                progress.setLabelText("Scanning datasets...")
                 progress.setMaximum(nobjs)
                 progress.setValue(n)
             for guid in dataset_set:
@@ -730,10 +736,7 @@ class Server:
                     progress.setValue(n)
             # now the associated sessions
             if progress:
-                text = "Scanning sessions..."
-                if progress_qt:
-                    text = "Scanning sessions..."
-                progress.setLabelText(text)
+                progress.setLabelText("Scanning sessions...")
             for guid in session_set:
                 obj = source.get_object_from_guid(guid, objtype=report_objects.SessionREST)
                 if obj:
@@ -744,10 +747,7 @@ class Server:
         elif obj_type == "template":
             # get the selected templates
             if progress:
-                text = "Scanning templates..."
-                if progress_qt:
-                    text = "Scanning templates..."
-                progress.setLabelText(text)
+                progress.setLabelText("Scanning templates...")
             objs = source.get_objects(objtype=report_objects.TemplateREST, query=query)
             # record all of the GUIDs we currently have...
             copy_set = set()
@@ -807,9 +807,8 @@ class Server:
                 nobjs += 1
         n = 0
         if progress:
-            if progress_qt and _load_qt():
-                s = "Importing:"
-                s += report_utils.from_local_8bit(obj_type)
+            if progress_qt:
+                s = f"Importing: {report_utils.from_local_8bit(obj_type)}"
             else:
                 s = f"Importing: {obj_type}"
             progress.setLabelText(s)
@@ -1278,33 +1277,51 @@ class Server:
     @common_utils.renamed_parameter("file_name", "filename", since="1.1.0", removed_in="2.0")
     def export_report_as_pdf(
         self,
-        report_guid,
-        filename,
-        query=None,
-        item_filter=None,
-        page=None,
-        parent=None,
-        delay=None,
-        exec_basis=None,
-        ansys_version=None,
-    ):
+        report_guid: str,
+        filename: str | os.PathLike[str],
+        query: dict[str, object] | None = None,
+        item_filter: str | None = None,
+        page: Sequence[int] | None = None,
+        parent: object = None,
+        delay: int | None = None,
+        exec_basis: str | None = None,
+        ansys_version: int | str | None = None,
+    ) -> None:
         if query is None:
             query = {}
         query["print"] = "pdf"
         url = self.build_url_with_query(report_guid, query, item_filter)
         file_path = os.path.abspath(filename)
-        if parent is not None and _load_qt():
-            from .report_download_pdf import NexusPDFSave
-
-            app = QtGui.QGuiApplication.instance()
-            worker = NexusPDFSave(app)
-            _ = worker.save_page_pdf(url, filename=file_path, page=page, delay=delay)
-            return
+        # Only a Qt parent requests in-process export. Other callers can skip Qt entirely.
+        if report_objects._is_qt_object(parent) and _load_qt():
+            # instance() can return a core-only application. QWebEngineView is a
+            # widget, so it needs a QApplication and must run on the application's
+            # GUI thread. Only then ask for the screen the worker uses to read DPI.
+            # If Qt has no primary screen, use the separate process below.
+            app = QtCore.QCoreApplication.instance()
+            if (
+                isinstance(app, QtWidgets.QApplication)
+                and QtCore.QThread.currentThread() == app.thread()
+                and app.primaryScreen() is not None
+            ):
+                try:
+                    from .report_download_pdf import NexusPDFSave
+                except (ImportError, AttributeError):
+                    logger.debug(
+                        "Could not load the PDF renderer in this session. "
+                        "Trying to export in a separate process."
+                    )
+                    NexusPDFSave = None
+                if NexusPDFSave is not None:
+                    worker = NexusPDFSave(app)
+                    _ = worker.save_page_pdf(url, filename=file_path, page=page, delay=delay)
+                    return
 
         # ok, there is a bug in the 3.7 implementation of subprocess where
         # args are not properly encoded under Windows.  To pass a URL, you
         # cannot use '?' and '&' chars.  So, we support base64 encodes
-        # of the URLs here...
+        # of the URLs here. Non-Qt callers use this subprocess path so they do not
+        # pull Qt into the current process.
         url = report_utils.encode_url(url)
         cmd = ["report_save_pdf", url, file_path]
         if page is not None:

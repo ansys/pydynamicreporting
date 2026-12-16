@@ -23,7 +23,9 @@
 """Tests for Dependabot and lockfile CI guardrails."""
 
 from pathlib import Path
+import tomllib
 
+from packaging.specifiers import SpecifierSet
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -45,3 +47,16 @@ def test_ci_enforces_uv_lock_consistency():
     style_steps = workflow["jobs"]["style"]["steps"]
     lock_steps = [step for step in style_steps if step.get("run") == "uv lock --locked"]
     assert len(lock_steps) == 1
+
+
+def test_uv_required_version_allows_patch_updates():
+    """[tool.uv].required-version must allow patch updates so ansys/actions latest uv works."""
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    required_version = pyproject["tool"]["uv"]["required-version"]
+    spec = SpecifierSet(required_version)
+
+    assert "0.13.14" not in spec
+    assert "0.13.15" in spec
+    # ansys/actions installs the newest uv patch release, so patch updates must pass.
+    assert "0.13.99" in spec, f"{required_version!r} must allow uv patch updates"
+    assert "0.14.0" not in spec
