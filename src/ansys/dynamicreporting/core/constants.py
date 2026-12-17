@@ -24,6 +24,9 @@ DOCKER_REPO_URL = "ghcr.io/ansys/adr_dev:latest"
 DOCKER_DEV_REPO_URL = "ghcr.io/ansys/adr_dev:latest"
 DOCKER_DEFAULT_PORT = 8000
 
+# Product pages hardcode this URL prefix for some static assets, whatever STATIC_URL is.
+CANONICAL_STATIC_URL = "/static/"
+
 # The product registers the ADR tag as the canonical 3D viewer and retains the
 # Nexus tag as a compatibility alias backed by the same web component.
 ANSYS_VIEWER_TAGS = ("ansys-adr-viewer", "ansys-nexus-viewer")

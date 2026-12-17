@@ -72,10 +72,12 @@ from ..adr_utils import get_logger
 from ..compatibility import get_compatibility_warning_for_install_version
 from ..common_utils import (
     PDFPageSize,
+    _django_dir_for_product_root,
     populate_template,
     resolve_install_info,
     validate_template_tree,
 )
+from ..constants import CANONICAL_STATIC_URL
 from ..docker_support import DockerLauncher
 from ..exceptions import (
     ADRException,
@@ -1172,7 +1174,7 @@ class ADR:
             )
 
         static_root = (
-            installation_root / f"nexus{self._ansys_version}" / "django" / "static"
+            _django_dir_for_product_root(installation_root, self._ansys_version) / "static"
         ).resolve()
         if not static_root.is_dir():
             raise ImproperlyConfiguredError(
@@ -1187,8 +1189,8 @@ class ADR:
                 f"'{version_static_root}'."
             )
 
-        for reserved_url in ("/static/", version_url):
-            if static_url == reserved_url and reserved_url == "/static/":
+        for reserved_url in (CANONICAL_STATIC_URL, version_url):
+            if static_url == reserved_url and reserved_url == CANONICAL_STATIC_URL:
                 continue
             if (
                 static_url == reserved_url
@@ -1201,7 +1203,7 @@ class ADR:
                 )
 
         routes = {static_url: str(static_root)}
-        routes.setdefault("/static/", str(static_root))
+        routes.setdefault(CANONICAL_STATIC_URL, str(static_root))
         routes[version_url] = str(version_static_root)
         return routes
 
