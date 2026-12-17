@@ -159,8 +159,20 @@ required to obtain the routes. For this 26R1 example, ``static_routes`` maps:
   Draco files, and other versioned assets.
 
 The returned paths are absolute, and each call returns a new dictionary. The
-method raises ``ImproperlyConfiguredError`` when an installation directory is
-missing or when ``static_url`` is not a valid, non-overlapping local prefix.
+method raises ``ImproperlyConfiguredError`` when the installation or one of the
+static directories listed above is missing, or when ``static_url`` breaks one of
+these rules:
+
+- It is a string that starts and ends with ``/`` and is not ``/``.
+- It contains no whitespace or non-printable characters, no backslash, no ``?``,
+  no ``#``, and no empty path segment (``//``).
+- It contains no ``.`` or ``..`` path segment, including percent-encoded forms
+  such as ``%2e%2e``.
+- It can be ``/static/``, but it cannot be nested under ``/static/``, and it
+  cannot be ``/ansys<version>/`` or nested under it.
+
+The method does not compare ``static_url`` with ``media_url``, so give the two
+options different values.
 
 ADR does not register or serve these routes. The host application is
 responsible for all of the following:

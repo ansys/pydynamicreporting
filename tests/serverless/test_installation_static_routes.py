@@ -29,7 +29,7 @@ from ansys.dynamicreporting.core.serverless import ADR
 
 
 def _make_adr(
-    tmp_path: Path, version: int = 261, static_url: str = "/static/"
+    tmp_path: Path, version: int = 261, static_url: str | None = "/static/"
 ) -> tuple[ADR, Path, Path]:
     installation_root = tmp_path / f"product-{version}"
     static_root = installation_root / f"nexus{version}" / "django" / "static"
@@ -125,7 +125,9 @@ def test_get_installation_static_routes_rejects_missing_static_root(tmp_path: Pa
     version_static_root.rmdir()
     static_root.rmdir()
 
-    with pytest.raises(ImproperlyConfiguredError, match="static directory does not exist"):
+    with pytest.raises(
+        ImproperlyConfiguredError, match="installation static directory does not exist"
+    ):
         adr.get_installation_static_routes()
 
 
@@ -153,10 +155,18 @@ def test_get_installation_static_routes_rejects_missing_version_root(tmp_path: P
         "/static/#fragment",
         "\\static\\",
         "/static/../assets/",
+        None,
+        "/a\\b/",
+        "/a?b/",
+        "/a#b/",
+        "/a b/",
+        "/a\x00b/",
+        "/a//b/",
+        "/%2e%2e/",
     ],
 )
 def test_get_installation_static_routes_rejects_invalid_prefix(
-    tmp_path: Path, static_url: str
+    tmp_path: Path, static_url: str | None
 ) -> None:
     adr, _, _ = _make_adr(tmp_path, static_url=static_url)
 

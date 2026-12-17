@@ -57,6 +57,7 @@ import warnings
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import unquote
 
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management import call_command
@@ -1146,26 +1147,55 @@ class ADR:
         Raises
         ------
         ImproperlyConfiguredError
-            If the installation does not contain the required static
-            directories, or if ``static_url`` is invalid or overlaps a
-            required ADR route.
+            If the installation directory, its ``nexus<version>/django/static``
+            directory, or that directory's ``ansys<version>`` subfolder does
+            not exist, or if ``static_url`` breaks one of these rules:
+
+            - It is a string that starts and ends with ``/`` and is not ``/``.
+            - It contains no whitespace or non-printable characters, no
+              backslash, no ``?``, no ``#``, and no empty path segment
+              (``//``).
+            - It contains no ``.`` or ``..`` path segment, including
+              percent-encoded forms such as ``%2e%2e``.
+            - It can be ``/static/``, but it cannot be nested under
+              ``/static/``, and it cannot be ``/ansys<version>/`` or nested
+              under it.
+
+            ``static_url`` is not compared with ``media_url``.
         """
         static_url = self._static_url
-        if (
-            not isinstance(static_url, str)
-            or static_url == "/"
-            or not static_url.startswith("/")
-            or static_url.startswith("//")
-            or not static_url.endswith("/")
-            or "\\" in static_url
-            or "?" in static_url
-            or "#" in static_url
-            or any(part in {".", ".."} for part in static_url.split("/"))
-        ):
+        if not isinstance(static_url, str):
             raise ImproperlyConfiguredError(
-                "The 'static_url' option must be a local URL prefix other than '/' and "
-                "start and end with '/'."
+                f"The 'static_url' option {static_url!r} must be a string."
             )
+        # Each rule has its own message because the exception text is the only
+        # diagnostic. The character and segment rules reject prefixes that do not
+        # reach the host as written: browsers remove tabs and newlines,
+        # percent-encode other whitespace and non-printable characters, and resolve
+        # "." and ".." segments, including their "%2e" forms, and Django's static
+        # URL joining drops empty segments.
+        prefix_rules = (
+            ("start with '/'", static_url.startswith("/")),
+            ("end with '/'", static_url.endswith("/")),
+            ("name a path below the site root", static_url != "/"),
+            (
+                "not contain whitespace or non-printable characters",
+                not any(char.isspace() or not char.isprintable() for char in static_url),
+            ),
+            ("not contain an empty path segment ('//')", "//" not in static_url),
+            ("not contain a backslash ('\\')", "\\" not in static_url),
+            ("not contain a query ('?')", "?" not in static_url),
+            ("not contain a fragment ('#')", "#" not in static_url),
+            (
+                "not contain a '.' or '..' path segment, including percent-encoded forms",
+                all(unquote(segment) not in {".", ".."} for segment in static_url.split("/")),
+            ),
+        )
+        for rule, is_met in prefix_rules:
+            if not is_met:
+                raise ImproperlyConfiguredError(
+                    f"The 'static_url' option {static_url!r} must {rule}."
+                )
 
         installation_root = self._ansys_installation.resolve()
         if not installation_root.is_dir():
