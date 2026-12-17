@@ -174,7 +174,7 @@ def test_preview_server_runs_django_wsgi_app_and_restores_settings(tmp_path, mon
             server_calls["served"] = True
             raise KeyboardInterrupt
 
-    def fake_make_server(host, port, wsgi_application):
+    def fake_make_server(host, port, wsgi_application, **server_classes):
         server_calls.update(host=host, port=port, application=wsgi_application)
         return FakeHTTPServer()
 

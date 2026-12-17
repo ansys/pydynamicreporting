@@ -26,12 +26,13 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import logging
 from pathlib import Path
+import platform
 import re
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 import webbrowser
-from wsgiref.simple_server import make_server
+from wsgiref.simple_server import WSGIServer, make_server
 
 from django.conf import settings
 from django.core.wsgi import get_wsgi_application
@@ -93,6 +94,16 @@ def _server_settings(urlconf: ModuleType, allowed_hosts: list[str]) -> Iterator[
         settings.ROOT_URLCONF = original_urlconf
         settings.ALLOWED_HOSTS = original_allowed_hosts
         clear_url_caches()
+
+
+class _PreviewWSGIServer(WSGIServer):
+    """Single-threaded WSGI server that fails on a busy port."""
+
+    # On Windows, SO_REUSEADDR lets a second socket bind a port that another socket already
+    # listens on ("Using SO_REUSEADDR and SO_EXCLUSIVEADDRUSE", Microsoft Learn), so a busy
+    # port would not raise OSError. Elsewhere, SO_REUSEADDR only allows binding while an
+    # earlier socket on the port waits in TIME_WAIT, so a quick restart still works.
+    allow_reuse_address: bool = not platform.system().lower().startswith("win")
 
 
 class _ReportPreviewServer:
@@ -230,7 +241,12 @@ class _ReportPreviewServer:
 
         with _server_settings(urlconf, allowed_hosts):
             application = get_wsgi_application()
-            with make_server(self._host, self._port, application) as httpd:
+            with make_server(
+                self._host,
+                self._port,
+                application,
+                server_class=_PreviewWSGIServer,
+            ) as httpd:
                 url = f"http://{self._host}:{httpd.server_port}/"
                 self._logger.info(
                     "Previewing the serverless ADR report at %s. Press Ctrl+C to stop.", url
