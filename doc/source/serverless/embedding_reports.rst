@@ -133,7 +133,7 @@ installation instead of collecting them into ``static_directory``:
     # Disable Flask's default /static/ route because ADR returns that required alias.
     app = Flask(__name__, static_folder=None)
     adr = ADR(
-        ansys_installation=r"E:\Program Files\ANSYS Inc\ANSYS Student\v261",
+        ansys_installation=r"C:\Program Files\ANSYS Inc\v261",
         db_directory=r"C:\ADR\db",
         static_url="/adr-static/",
     )

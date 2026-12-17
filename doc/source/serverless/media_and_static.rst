@@ -142,7 +142,7 @@ directories to mount:
 .. code-block:: python
 
     adr = ADR(
-        ansys_installation=r"E:\Program Files\ANSYS Inc\ANSYS Student\v261",
+        ansys_installation=r"C:\Program Files\ANSYS Inc\v261",
         db_directory=r"C:\ADR\db",
         static_url="/adr-static/",
     )
@@ -188,6 +188,11 @@ Continue to use ``static_directory`` and ``adr.setup(collect_static=True)`` for
 workflows and export methods that require collected static files. Calling
 ``get_installation_static_routes()`` does not populate ``static_directory`` or
 change ``setup()`` behavior.
+
+If styles, viewer modules, Draco decoders, or proxy images fail to load, check
+that every returned prefix, including ``/static/`` and ``/ansys<version>/``, is
+mounted. ``static_directory`` is optional in this mode unless a workflow needs
+collected static files.
 
 See :doc:`embedding_reports` for a Flask example.
 
