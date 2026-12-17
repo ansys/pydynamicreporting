@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -21,6 +21,7 @@
 # SOFTWARE.
 
 import collections
+from collections.abc import Callable, Sequence
 import configparser
 import functools
 import hashlib
@@ -49,11 +50,16 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from .. import common_utils
-from ..adr_utils import build_query_url
-from ..common_utils import populate_template
+from ..adr_utils import build_query_url, table_attr
+from ..common_utils import PDFPageSize, populate_template
 from ..compatibility import DEFAULT_ANSYS_INSTALL_VERSION, validate_supported_server_install_version
 from ..constants import JSON_ATTR_KEYS
-from ..exceptions import ADRException, InvalidAnsysPath, UnsupportedServerVersionError
+from ..exceptions import (
+    ADRException,
+    InvalidAnsysPath,
+    JSONImportError,
+    UnsupportedServerVersionError,
+)
 from . import exceptions, filelock, report_objects, report_utils
 from .encoders import BaseEncoder
 
@@ -64,6 +70,11 @@ has_qt = False
 
 logger = logging.getLogger("ansys.dynamicreporting.core")
 logging.getLogger("urllib3.connectionpool").setLevel(logging.CRITICAL)
+
+# The collections ItemREST.categories accepts: category names or ItemCategoryREST
+# objects in a list, tuple or set. A bare string is not a collection of categories.
+_ItemCategory = str | report_objects.ItemCategoryREST
+_ItemCategories = list[_ItemCategory] | tuple[_ItemCategory, ...] | set[_ItemCategory]
 
 
 @functools.lru_cache(maxsize=1)
@@ -684,13 +695,17 @@ class Server:
     # this method will copy all of the object (obj_type=class) that
     # match the passed query into this (self) database...
     # Allowed obj_type are "item", "template"...
-    # the progress object must implement the QtProgressDialog interface methods:
-    # setLabelText(), setMaximum(), setValue()
-    # if progress_qt is True, text strings will be translated, etc.  Otherwise,
-    # the same method are called, but w/o Qt use.
+    # the progress object must implement the QProgressDialog interface methods:
+    # setLabelText(), setMaximum(), setValue() (and wasCanceled() when progress_qt is True).
     def copy_items(
-        self, source, obj_type="item", query=None, progress=None, categories=None, progress_qt=True
-    ):
+        self,
+        source: "Server",
+        obj_type: str = "item",
+        query: str | None = None,
+        progress: object = None,
+        categories: _ItemCategories | None = None,
+        progress_qt: bool = True,
+    ) -> bool:
         copy_list = []
         # get the items to copy...
         if obj_type == "item":
@@ -709,10 +724,7 @@ class Server:
             nobjs = len(dataset_set) + len(session_set)
             n = 0
             if progress:
-                text = "Scanning datasets..."
-                if progress_qt:
-                    text = "Scanning datasets..."
-                progress.setLabelText(text)
+                progress.setLabelText("Scanning datasets...")
                 progress.setMaximum(nobjs)
                 progress.setValue(n)
             for guid in dataset_set:
@@ -724,10 +736,7 @@ class Server:
                     progress.setValue(n)
             # now the associated sessions
             if progress:
-                text = "Scanning sessions..."
-                if progress_qt:
-                    text = "Scanning sessions..."
-                progress.setLabelText(text)
+                progress.setLabelText("Scanning sessions...")
             for guid in session_set:
                 obj = source.get_object_from_guid(guid, objtype=report_objects.SessionREST)
                 if obj:
@@ -738,10 +747,7 @@ class Server:
         elif obj_type == "template":
             # get the selected templates
             if progress:
-                text = "Scanning templates..."
-                if progress_qt:
-                    text = "Scanning templates..."
-                progress.setLabelText(text)
+                progress.setLabelText("Scanning templates...")
             objs = source.get_objects(objtype=report_objects.TemplateREST, query=query)
             # record all of the GUIDs we currently have...
             copy_set = set()
@@ -801,9 +807,8 @@ class Server:
                 nobjs += 1
         n = 0
         if progress:
-            if progress_qt and _load_qt():
-                s = "Importing:"
-                s += report_utils.from_local_8bit(obj_type)
+            if progress_qt:
+                s = f"Importing: {report_utils.from_local_8bit(obj_type)}"
             else:
                 s = f"Importing: {obj_type}"
             progress.setLabelText(s)
@@ -843,14 +848,18 @@ class Server:
     # session and dataset object.  The user may modify these
     # objects and if they do a put on items that reference these
     # objects, they will be automatically pushed as well.
+    def create_session(self, application="Nexus Python API"):
+        session = report_objects.SessionREST()
+        session.application = application
+        session.version = "1.0"
+        session.hostname = platform.node()
+        session.platform = report_utils.enve_arch()
+        return session
+
     def get_default_session(self):
         if not self._default_session:
-            self._default_session = report_objects.SessionREST()
+            self._default_session = self.create_session()
             self._default_session_digest = ""
-            self._default_session.application = "Nexus Python API"
-            self._default_session.version = "1.0"
-            self._default_session.hostname = platform.node()
-            self._default_session.platform = report_utils.enve_arch()
         return self._default_session
 
     def set_default_session(self, session, validate_digest=False):
@@ -1159,6 +1168,9 @@ class Server:
         item_filter=None,
         landscape=False,
         margins=None,
+        page_size=PDFPageSize.A3,
+        width=None,
+        height=None,
         # Mirrors _BasePlaywrightPDFRenderer._DEFAULT_RENDER_TIMEOUT; kept as a literal so importing
         # this module does not eagerly import the Playwright renderer module (and Playwright with it).
         render_timeout=30.0,
@@ -1193,6 +1205,13 @@ class Server:
             PDF margin lengths expressed as strings using unitless pixels or the ``px``,
             ``in``, ``cm``, or ``mm`` units (for example ``"10mm"`` or ``"0.5in"``).
             Keys can include ``top``, ``right``, ``bottom``, and ``left``.
+        page_size : PDFPageSize or None, optional
+            Fixed PDF page format. Default is ``PDFPageSize.A3``. A fixed format takes
+            precedence over ``width`` and ``height``. Set to ``None`` to use custom dimensions.
+        width : str or float, optional
+            Custom page width used with ``height`` when ``page_size`` is ``None``.
+        height : str or float, optional
+            Custom page height used with ``width`` when ``page_size`` is ``None``.
         render_timeout : float, optional
             The maximum time in seconds to wait for the report to render in the headless browser before
             timing out. Default is 30 seconds.
@@ -1222,11 +1241,16 @@ class Server:
             report_url = self.build_url_with_query(report_guid, browser_query, item_filter)
             browser_auth_cookies = self._get_browser_auth_cookies()
 
+            # The remote layer supplies navigation and authentication only;
+            # the shared renderer owns page-geometry validation and pagination.
             renderer = _ReportURLPlaywrightPDFRenderer(
                 url=report_url,
                 auth_cookies=browser_auth_cookies,
                 landscape=landscape,
                 margins=margins,
+                page_size=page_size,
+                width=width,
+                height=height,
                 render_timeout=render_timeout,
                 ansys_installation=ansys_installation,
                 ansys_version=ansys_version,
@@ -1247,33 +1271,51 @@ class Server:
 
     def export_report_as_pdf(
         self,
-        report_guid,
-        file_name,
-        query=None,
-        item_filter=None,
-        page=None,
-        parent=None,
-        delay=None,
-        exec_basis=None,
-        ansys_version=None,
-    ):
+        report_guid: str,
+        file_name: str | os.PathLike[str],
+        query: dict[str, object] | None = None,
+        item_filter: str | None = None,
+        page: Sequence[int] | None = None,
+        parent: object = None,
+        delay: int | None = None,
+        exec_basis: str | None = None,
+        ansys_version: int | str | None = None,
+    ) -> None:
         if query is None:
             query = {}
         query["print"] = "pdf"
         url = self.build_url_with_query(report_guid, query, item_filter)
         file_path = os.path.abspath(file_name)
-        if parent is not None and _load_qt():
-            from .report_download_pdf import NexusPDFSave
-
-            app = QtGui.QGuiApplication.instance()
-            worker = NexusPDFSave(app)
-            _ = worker.save_page_pdf(url, filename=file_path, page=page, delay=delay)
-            return
+        # Only a Qt parent requests in-process export. Other callers can skip Qt entirely.
+        if report_objects._is_qt_object(parent) and _load_qt():
+            # instance() can return a core-only application. QWebEngineView is a
+            # widget, so it needs a QApplication and must run on the application's
+            # GUI thread. Only then ask for the screen the worker uses to read DPI.
+            # If Qt has no primary screen, use the separate process below.
+            app = QtCore.QCoreApplication.instance()
+            if (
+                isinstance(app, QtWidgets.QApplication)
+                and QtCore.QThread.currentThread() == app.thread()
+                and app.primaryScreen() is not None
+            ):
+                try:
+                    from .report_download_pdf import NexusPDFSave
+                except (ImportError, AttributeError):
+                    logger.debug(
+                        "Could not load the PDF renderer in this session. "
+                        "Trying to export in a separate process."
+                    )
+                    NexusPDFSave = None
+                if NexusPDFSave is not None:
+                    worker = NexusPDFSave(app)
+                    _ = worker.save_page_pdf(url, filename=file_path, page=page, delay=delay)
+                    return
 
         # ok, there is a bug in the 3.7 implementation of subprocess where
         # args are not properly encoded under Windows.  To pass a URL, you
         # cannot use '?' and '&' chars.  So, we support base64 encodes
-        # of the URLs here...
+        # of the URLs here. Non-Qt callers use this subprocess path so they do not
+        # pull Qt into the current process.
         url = report_utils.encode_url(url)
         cmd = ["report_save_pdf", url, file_path]
         if page is not None:
@@ -1368,40 +1410,107 @@ class Server:
         ------
         FileNotFoundError
             If the given file_path does not exist.
+        JSONImportError
+            If the file is not valid JSON or does not hold a valid template tree, or
+            creating or saving a template fails. The original error is chained as
+            ``__cause__``.
         """
         if not Path(file_path).exists():
             raise FileNotFoundError(f"The file '{file_path}' does not exist.")
 
-        with open(file_path, encoding="utf-8") as f:
-            templates_json = json.load(f)
+        try:
+            with open(file_path, encoding="utf-8") as f:
+                templates_json = json.load(f)
+        except ValueError as exc:
+            raise JSONImportError(extra_detail=f"{file_path} is not valid JSON: {exc}") from exc
 
         self.load_templates(templates_json)
 
-    def load_templates(self, templates: dict, logger=None):
+    def load_templates(self, templates: dict, logger: logging.Logger | None = None) -> None:
         """
         Load templates from a Python dict.
+
+        All templates are built before any is uploaded. If the upload fails, the
+        templates it already created are removed.
 
         Parameters
         ----------
         templates : dict
             A dictionary containing the templates to load. Ideally, it is supposed to be converted from JSON.
-        """
-        for template_id_str, template_attr in templates.items():
-            if template_attr["parent"] is None:
-                root_id_str = template_id_str
-                break
+        logger : logging.Logger, optional
+            Logger for warnings. The package logger is used when it is ``None``.
 
-        root_attr = templates[root_id_str]
-        root_template = self._populate_template(root_id_str, root_attr, None, logger)
-        self.put_objects(root_template)
-        self._build_templates_from_parent(root_id_str, root_template, templates, logger)
+        Raises
+        ------
+        JSONImportError
+            If the mapping is not a valid template tree, creating or saving a template
+            fails, or the server rejects the upload. The original error is chained as
+            ``__cause__``.
+        """
+        # Fall back to the package logger, so warnings are never silently dropped.
+        logger = logger or logging.getLogger("ansys.dynamicreporting.core")
+        try:
+            root_id_str = common_utils.validate_template_tree(templates, logger)
+            root_template = self._populate_template(
+                root_id_str, templates[root_id_str], None, logger
+            )
+            # Build every template before uploading, so a bad value uploads nothing.
+            to_push = [root_template]
+            self._build_templates_from_parent(
+                root_id_str, root_template, templates, to_push, logger
+            )
+            try:
+                status = self.put_objects(to_push)
+            except Exception:
+                self._remove_imported(to_push, logger)
+                raise
+            if status != requests.codes.ok:
+                # Read before the cleanup, which can overwrite _last_error.
+                error = self._last_error
+                self._remove_imported(to_push, logger)
+                raise JSONImportError(
+                    extra_detail=f"the server rejected the import (HTTP {status}): {error}"
+                )
+        except JSONImportError:
+            raise
+        except Exception as exc:
+            logger.exception("The JSON import failed.")
+            raise JSONImportError(extra_detail=str(exc)) from exc
+
+    def _create_import_template(
+        self,
+        name: str,
+        parent: report_objects.TemplateREST | None,
+        report_type: str,
+    ) -> report_objects.TemplateREST:
+        """Create a template for an import, linking it only to its parent.
+
+        ``create_template`` also lists the new template in ``parent.children``. The
+        server rejects a parent that lists children it does not have yet, and it builds
+        each parent's children list itself as the children are saved.
+        """
+        template = self.create_template(name=name, report_type=report_type)
+        if parent is not None:
+            template.parent = parent.guid
+        return template
 
     def _populate_template(self, id_str, attr, parent_template, logger=None):
-        return populate_template(id_str, attr, parent_template, self.create_template, logger)
+        return populate_template(
+            id_str, attr, parent_template, self._create_import_template, logger
+        )
 
     def _build_templates_from_parent(
-        self, parent_id_str, parent_template, templates_json, logger=None
-    ):
+        self,
+        parent_id_str: str,
+        parent_template: report_objects.TemplateREST,
+        templates_json: dict,
+        built: list[report_objects.TemplateREST],
+        logger: logging.Logger | None = None,
+    ) -> None:
+        """Build the child templates of ``parent_id_str`` locally and append them to ``built``.
+
+        Parents always come before their children in ``built``.
+        """
         children_id_strs = templates_json[parent_id_str]["children"]
         if not children_id_strs:
             return
@@ -1414,10 +1523,141 @@ class Server:
             )
             child_templates.append(child_template)
 
-        self.put_objects(child_templates)
+        built.extend(child_templates)
 
-        for child_id_str in children_id_strs:
-            self._build_templates_from_parent(child_id_str, child_template, templates_json, logger)
+        for child_id_str, child_template in zip(children_id_strs, child_templates):
+            self._build_templates_from_parent(
+                child_id_str, child_template, templates_json, built, logger
+            )
+
+    _IMPORT_PAYLOAD_SETTERS: dict[str, Callable[[report_objects.ItemREST, object], None]] = {
+        report_objects.ItemREST.type_str: report_objects.ItemREST.set_payload_string,
+        report_objects.ItemREST.type_html: report_objects.ItemREST.set_payload_html,
+        report_objects.ItemREST.type_tbl: report_objects.ItemREST.set_payload_table,
+        report_objects.ItemREST.type_tree: report_objects.ItemREST.set_payload_tree,
+        report_objects.ItemREST.type_img: report_objects.ItemREST.set_payload_image,
+        report_objects.ItemREST.type_anim: report_objects.ItemREST.set_payload_animation,
+        report_objects.ItemREST.type_scn: report_objects.ItemREST.set_payload_scene,
+        report_objects.ItemREST.type_file: report_objects.ItemREST.set_payload_file,
+    }
+    """Item type to the :class:`report_objects.ItemREST` payload setter.
+
+    Its keys are the item types the JSON import accepts in service mode.
+    """
+
+    def import_items_from_json(
+        self, document: str | Path | dict, *, logger: logging.Logger | None = None
+    ) -> int:
+        """Import report items from a JSON document into this server.
+
+        Backs :meth:`ansys.dynamicreporting.core.Service.import_items_from_json`,
+        which documents the format, the return value and the errors.
+
+        Parameters
+        ----------
+        document : str, pathlib.Path, or dict
+            Path to the JSON document, or the already-decoded document.
+        logger : logging.Logger, optional
+            Logger for warnings. The package logger is used when it is ``None``.
+
+        Returns
+        -------
+        int
+            Number of items created.
+        """
+        # Imported here so that importing the package doesn't load the import code.
+        from .json_item_import import build_items, load_document
+
+        # Fall back to the package logger, so warnings are never silently dropped.
+        logger = logger or logging.getLogger("ansys.dynamicreporting.core")
+        application, raw_items, base_dir = load_document(document, logger)
+        if not raw_items:
+            return 0
+        in_progress = []
+        try:
+            if application is None:
+                session = self.get_default_session()
+            else:
+                session = self.create_session(application=application)
+
+            def build(item_type, fields, attrs):
+                rest_item = self.create_item()
+                # Set directly: create_item() skips empty values, which would break
+                # parity with serverless.
+                rest_item.name = fields["name"]
+                rest_item.source = fields["source"]
+                rest_item.sequence = fields.get("sequence", 0)
+                rest_item.set_tags(fields.get("tags", ""))
+                rest_item.session = session.guid
+                payload = fields["content"]
+                if isinstance(payload, dict):
+                    # Copy, so the setter doesn't change the caller's document.
+                    # ItemREST keeps extra attributes, such as table settings,
+                    # inside the payload.
+                    payload = {**payload, **attrs}
+                # File setters open the payload file and leave it open for the upload.
+                # Track the item first, so its file is still closed if the setter
+                # fails after opening it.
+                in_progress.append(rest_item)
+                payload_setter = self._IMPORT_PAYLOAD_SETTERS[item_type]
+                payload_setter(rest_item, payload)
+                return rest_item
+
+            items = build_items(
+                raw_items,
+                build,
+                item_types=self._IMPORT_PAYLOAD_SETTERS.keys(),
+                file_types=report_objects.ItemREST.file_types,
+                extra_attrs={report_objects.ItemREST.type_tbl: table_attr + ("rowlbls", "collbls")},
+                base_dir=base_dir,
+                logger=logger,
+            )
+            # A new session goes first, so the items can point to it.
+            to_push = items if application is None else [session, *items]
+            try:
+                status = self.put_objects(to_push)
+            except Exception:
+                self._remove_imported(to_push, logger)
+                raise
+            if status != requests.codes.ok:
+                # Read before the cleanup, which can overwrite _last_error.
+                error = self._last_error
+                self._remove_imported(to_push, logger)
+                raise JSONImportError(
+                    extra_detail=f"the server rejected the import (HTTP {status}): {error}"
+                )
+        except JSONImportError:
+            raise
+        except Exception as exc:
+            logger.exception("The JSON import failed.")
+            raise JSONImportError(extra_detail=str(exc)) from exc
+        finally:
+            for rest_item in in_progress:
+                if rest_item.fileobj is not None:
+                    rest_item.fileobj.close()
+        return len(items)
+
+    def _remove_imported(self, objects: list, logger: logging.Logger) -> None:
+        """Best-effort removal of a failed JSON import. Logs a warning for each failure.
+
+        Objects are removed in reverse push order, so items go before the session
+        they point to.
+        """
+        for obj in reversed(objects):
+            # One object at a time: del_objects reports only the last failure of a batch.
+            try:
+                status = self.del_objects([obj])
+            except Exception as exc:
+                # Never let a cleanup error hide the error that caused the cleanup.
+                status = exc
+            # 404 means the object never reached the server, which needs no cleanup.
+            if status not in (requests.codes.ok, requests.codes.not_found):
+                logger.warning(
+                    "Could not remove %s %s from the partial import: %s",
+                    type(obj).__name__,
+                    obj.guid,
+                    status,
+                )
 
     def _build_template_data(self, guid, templates_data, templates, template_guid_id_map):
         curr_template = None

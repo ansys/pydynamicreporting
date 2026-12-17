@@ -80,11 +80,11 @@ Under this policy:
 - ``2.x`` would be bundled with ADR ``28.1`` and support ``27.*`` and ``28.*``.
 ... and so on.
 
-ADR ``25.2`` was the last half-year release. Starting with ADR ``26.1``, each
-annual line currently has only one concrete release, so ``26.*`` currently
-means ``26.1``, ``27.*`` means ``27.1``, and so on. This can change if Ansys/Synopsys
-changes the release cadence or adds more releases per line, but the support policy will remain the same
-since it is based on the annual product line, not the number of releases.
+Ansys previously followed a twice-yearly release schedule, with releases
+such as 25R1 and 25R2. The 2026 product line had a single release, 26R1.
+Starting with 27R1 and 27R2, Ansys returns to two releases per year.
+Client compatibility remains based on annual product lines, regardless
+of the number of releases in each line.
 
 What "Supported" Means
 ----------------------
@@ -130,6 +130,8 @@ compatibility boundary.
 - For the previous supported ADR line, use the matching constraints file when
   one is provided. For example, ``1.x`` is bundled with ADR ``27.1`` and can use
   ``constraints/v261.txt`` when targeting ADR ``26.1``.
+- Python 3.14 is supported with ADR ``27.1``. Use Python 3.12 with the ADR
+  ``26.1`` constraint profile.
 - Keep one external serverless virtual environment per supported ADR product
   release family.
 

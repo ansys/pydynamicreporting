@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -43,6 +43,7 @@ import io
 from pathlib import Path
 import pickle  # nosec B403
 import platform
+from typing import Any
 import uuid
 
 from PIL import Image as PILImage
@@ -52,10 +53,17 @@ from django.utils import timezone
 import numpy
 
 from ..adr_utils import table_attr
+from ..constants import (
+    ANIMATION_EXTENSIONS,
+    ENHANCED_IMAGE_EXTENSIONS,
+    IMAGE_EXTENSIONS,
+    SCENE_EXTENSIONS,
+)
 from ..exceptions import ADRException
 from ..utils import report_utils
 from ..utils.geofile_processing import file_is_3d_geometry, get_avz_directory, rebuild_3d_geometry
 from ..utils.report_utils import is_enhanced
+from ._visualization import _build_iframe, _display_iframe
 from .base import BaseModel, StrEnum, Validator
 
 
@@ -302,39 +310,57 @@ class FileValidator(StringContent):
         return file_str
 
 
+# Pillow image modes that ``Image.save`` can store as PNG. The Pillow PNG documentation
+# lists 1, L, LA, I, P, RGB and RGBA. ``report_utils.png_compatible_image`` converts
+# ``I`` to ``I;16`` before saving, so both are accepted.
+PNG_STORABLE_MODES = frozenset({"1", "L", "LA", "I", "I;16", "P", "RGB", "RGBA"})
+
+
 class ImageContent(FileValidator):
     """Validator for image payloads, including enhanced images."""
 
-    ENHANCED_EXT = ("tif", "tiff")
-    ALLOWED_EXT = ("png", "jpg") + ENHANCED_EXT
+    ENHANCED_EXT = ENHANCED_IMAGE_EXTENSIONS
+    ALLOWED_EXT = IMAGE_EXTENSIONS
 
-    def process(self, value, obj):
-        """Validate an image file and record its metadata."""
+    def process(self, value: str, obj: "Image") -> str:
+        """Validate an image file and record its metadata.
+
+        Raises
+        ------
+        ADRException
+            If the image is not enhanced and its Pillow mode cannot be stored as
+            PNG, for example ``F``, ``CMYK`` or ``YCbCr``.
+        """
         file_str = super().process(value, obj)
         with obj._file.open(mode="rb") as f:
             img_bytes = f.read()
         image = PILImage.open(io.BytesIO(img_bytes))
-        if obj._file_ext in self.ENHANCED_EXT:
-            metadata = is_enhanced(image)
-            if not metadata:
-                raise ADRException("The enhanced image is empty")
-            obj._enhanced = True
         obj._width, obj._height = image.size
+        image_mode = image.mode
+        obj._enhanced = obj._file_ext in self.ENHANCED_EXT and bool(is_enhanced(image))
         with suppress(OSError):
             image.close()
+        # Enhanced images keep their original format, so only the others need a PNG mode.
+        # Example message: "The image mode 'F' cannot be stored as PNG. Supported modes
+        # are: 1, I, I;16, L, LA, P, RGB, RGBA." (the modes are sorted for a stable text).
+        if not obj._enhanced and image_mode not in PNG_STORABLE_MODES:
+            raise ADRException(
+                f"The image mode '{image_mode}' cannot be stored as PNG. "
+                f"Supported modes are: {', '.join(sorted(PNG_STORABLE_MODES))}."
+            )
         return file_str
 
 
 class AnimContent(FileValidator):
     """Validator for animation/video payloads."""
 
-    ALLOWED_EXT = ("mp4",)
+    ALLOWED_EXT = ANIMATION_EXTENSIONS
 
 
 class SceneContent(FileValidator):
     """Validator for 3D scene and geometry payloads."""
 
-    ALLOWED_EXT = ("stl", "ply", "csf", "avz", "scdoc", "scdocx", "dsco", "glb", "obj")
+    ALLOWED_EXT = SCENE_EXTENSIONS
 
 
 class FileContent(FileValidator):
@@ -743,6 +769,79 @@ class Item(BaseModel):
 
         return render_to_string("data/item_detail_simple.html", context=ctx, request=request)
 
+    def get_iframe(
+        self,
+        width: int | float = 0,
+        height: int | float = 0,
+        *,
+        context=None,
+        request=None,
+    ) -> str:
+        """Return an inline iframe containing the rendered item.
+
+        Parameters
+        ----------
+        width : int or float, optional
+            Iframe width. By default, image width is used up to 1000 pixels,
+            or 1000 pixels for other item types.
+        height : int or float, optional
+            Iframe height. By default, image height is used up to 400 pixels.
+            Scenes default to 800 pixels and other item types to 400 pixels.
+        context : dict or None, optional
+            Context dictionary passed to :meth:`render`.
+        request : HttpRequest or None, optional
+            Django request object passed to :meth:`render`, if available.
+
+        Returns
+        -------
+        str
+            String-like iframe markup that rich display frontends render as HTML.
+        """
+        if width == 0:
+            item_width = getattr(self, "width", 0)
+            width = min(item_width * 1.1, 1000) if item_width > 0 else 1000
+        if height == 0:
+            max_height = 800 if self.type == ItemType.SCENE else 400
+            item_height = getattr(self, "height", 0)
+            height = min(item_height * 1.1, max_height) if item_height > 0 else max_height
+        return _build_iframe(
+            self.render(context=context, request=request),
+            width=width,
+            height=height,
+        )
+
+    def visualize(
+        self,
+        width: int | float = 0,
+        height: int | float = 0,
+        *,
+        context=None,
+        request=None,
+    ) -> None:
+        """Display the rendered item inline.
+
+        Parameters
+        ----------
+        width : int or float, optional
+            Iframe width. When set to zero, the width is derived as described by
+            :meth:`get_iframe`.
+        height : int or float, optional
+            Iframe height. When set to zero, the height is derived as described by
+            :meth:`get_iframe`.
+        context : dict or None, optional
+            Context dictionary passed to :meth:`render`.
+        request : HttpRequest or None, optional
+            Django request object passed to :meth:`render`, if available.
+
+        Raises
+        ------
+        RuntimeError
+            If IPython is unavailable.
+        """
+        _display_iframe(
+            self.get_iframe(width=width, height=height, context=context, request=request)
+        )
+
 
 class String(SimplePayloadMixin, Item):
     """Item representing a plain string payload."""
@@ -871,7 +970,7 @@ class Image(FilePayloadMixin, Item):
         """Whether this image is an enhanced image (for example TIFF with metadata)."""
         return self._enhanced
 
-    def save(self, **kwargs):
+    def save(self, **kwargs: Any) -> None:
         """Save the image payload, converting to PNG when appropriate.
 
         Non-enhanced images are stored as PNG files, while enhanced
@@ -904,12 +1003,14 @@ class Image(FilePayloadMixin, Item):
         self._orm_instance.payloadfile = f"{self.guid}_image.{target_ext}"
         # Save the image
         if self._file_ext != target_ext and target_ext == "png":
-            # Convert to PNG format
-            self._file_ext = target_ext
+            # Convert to PNG format. The file extension is updated only after the
+            # conversion succeeds: if it fails, the item is unchanged and a retry
+            # fails the same way instead of storing the original bytes as a ".png".
             try:
-                image.save(self.file_path, format=self._file_ext.upper())
+                report_utils.png_compatible_image(image).save(self.file_path, format="PNG")
             except OSError as e:
-                raise ADRException(f"Error converting image to {self._file_ext}: {e}") from e
+                raise ADRException(f"Error converting image to {target_ext}: {e}") from e
+            self._file_ext = target_ext
         else:  # save image as is (if enhanced or already PNG)
             self._save_file(self.file_path, img_bytes)
         with suppress(OSError):

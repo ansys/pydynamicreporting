@@ -52,7 +52,7 @@ jobs:
             --dir reviewed-dist
 
       - name: Preserve reviewed assets for the publishing job
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.PACKAGE_NAME }}-artifacts
           path: reviewed-dist/
@@ -88,7 +88,7 @@ jobs:
           path: ${{ env.PACKAGE_NAME }}-artifacts
 
       - name: "Upload artifacts to PyPI using trusted publisher"
-        uses: pypa/gh-action-pypi-publish@v1.14.0
+        uses: pypa/gh-action-pypi-publish@v1.14.3
         if: ${{ !env.ACT }}
         with:
           packages-dir: ${{ env.PACKAGE_NAME }}-artifacts

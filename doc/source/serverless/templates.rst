@@ -291,11 +291,39 @@ Example: Creating a Nested Template Structure
 Loading Templates from a JSON file
 ----------------------------------
 
-You can load a report with multiple templates from an existing JSON file.
+You can load a report with multiple templates from a JSON file, such as one
+written by ``to_json``.
 
 .. code-block:: python
 
     adr.load_templates_from_file("my_report.json")
+
+In the file, each template is stored under a label such as ``Template_0``.
+Labels only link parents and children within the file, and any unique string
+works. They are not stored: every imported template gets a new GUID.
+
+The whole file is checked before anything is saved. It must have exactly one
+root template, every ``parent`` and ``children`` entry must name a template in
+the file, each template must be listed once under its parent, and the tree must
+not contain a cycle. The templates are then saved together: if any of them fails,
+nothing from the file is kept.
+
+Every failure raises ``JSONImportError``, an ``ADRException``. When another error
+caused it, such as an invalid ``sort_selection`` value, that error is available
+as ``__cause__``.
+
+.. code-block:: python
+
+    from ansys.dynamicreporting.core.exceptions import JSONImportError
+
+    try:
+        adr.load_templates_from_file("my_report.json")
+    except JSONImportError as error:
+        print(error, error.__cause__)
+
+``TemplateEditorJSONLoadingError`` from
+``ansys.dynamicreporting.core.utils.exceptions`` is deprecated. Importing it
+returns ``JSONImportError`` and emits a ``DeprecationWarning``.
 
 Rendering Templates
 -------------------

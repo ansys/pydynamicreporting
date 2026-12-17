@@ -5,6 +5,196 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Document ADR's return to multiple releases per year while retaining the
+  annual product-line compatibility policy.
+- Exclude development marker tags (`v*.dev*`) from the CI-CD and
+  Create Draft Release workflows.
+- Browser-PDF export no longer changes the `PLAYWRIGHT_BROWSERS_PATH` and
+  `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE` environment variables while it runs.
+- The default ADR install version is now 27.2 (`272`). When no installation or
+  version is given, install discovery probes 27.2, then 27.1, then 26.1.
+- Template imports (`ADR.load_templates`, `ADR.load_templates_from_file`,
+  `Server.load_templates`, `Server.load_templates_from_file` and
+  `Service.load_templates`) raise `JSONImportError`, an `ADRException`, for every
+  failure: invalid JSON, an invalid template tree, an invalid template value or a
+  failed upload. The original error is chained as `__cause__`. Before, they
+  raised `TemplateEditorJSONLoadingError` (a `RuntimeError`), `ValueError`,
+  `TypeError` or other errors depending on the problem.
+- `Service.load_templates` raises `JSONImportError` when an import fails, in
+  addition to logging it. Before, invalid JSON and invalid files were only logged.
+- `Service.load_templates` no longer renames the root template when a report with
+  the same name exists. The root keeps the name from the file.
+- Template JSON files are checked as a whole before anything is created: exactly
+  one root, every parent and child present, each template listed once under its
+  parent, and no cycles.
+- Template labels such as `Template_0` can be any string. They only link parents
+  and children within the file.
+- Serverless `Image` accepts ordinary (non-enhanced) TIFF files and stores them as
+  PNG. Images in a mode PNG cannot store, such as `F`, `CMYK` or `YCbCr`, raise
+  `ADRException` when the `Image` is created.
+- Serverless browser-PDF export creates missing parent folders and raises
+  `IsADirectoryError` before rendering when `filename` is a folder. An existing PDF
+  is replaced only by a complete new one.
+- Serverless `ADR` sets `CEI_NEXUS_SECRET_KEY` to a random key for the process when
+  the variable is not set or is empty, for every setup (`db_directory`, `databases`
+  and `in_memory`). Before, a new `db_directory` got a random key and every other
+  setup used the built-in key that all ADR installations share. The key is not saved,
+  so every process gets a different one. Web applications that embed serverless `ADR`
+  must set `CEI_NEXUS_SECRET_KEY` themselves: otherwise restarting signs users out,
+  and sessions and CSRF tokens fail between worker processes.
+- Serverless `ADR` raises `InvalidPath` when it cannot create the database, media
+  or static directory, for example because a file has the same name. Before,
+  creating the database, `media_directory` or `static_directory` folder raised
+  `FileExistsError` or another `OSError`.
+- Template imports raise `JSONImportError` when a template `name` is not a string.
+- `ItemREST.set_payload_image` now raises `ValueError` for empty, invalid or truncated
+  image data and `TypeError` for unsupported input types. Update handlers that caught
+  `AttributeError` or `OSError` for these inputs. Errors accessing the input file still
+  raise the original exceptions.
+- `ItemREST.set_payload_image` now raises `OSError` if it cannot save or read the
+  temporary file for an `enve.image`. With Qt available, this failure previously
+  returned silently.
+
+### Deprecated
+
+- `ansys.dynamicreporting.core.utils.exceptions.TemplateEditorJSONLoadingError`.
+  Importing it returns `JSONImportError` and emits a `DeprecationWarning`.
+- `<db_directory>/view_report.nexdb` in serverless mode. Serverless `ADR` no longer
+  reads or writes it, and leaves existing files in place. Service mode still writes
+  it for new databases, and the ADR launcher still reads it.
+
+### Fixed
+
+- Browser-PDF export wraps tree labels and values, including long identifiers,
+  within the available column width instead of clipping them on narrow pages.
+- Browser-PDF export no longer squeezes a visual into the space left by a long
+  preceding text block. If grouping would reduce it below half its per-item
+  page-fitted height, it is fitted separately instead. This applies to single
+  columns and to each first-row column in nested layouts.
+- Browser-PDF export now keeps a panel title on the same page as the panel's
+  first content, including panels that contain tabs. This removes blank pages
+  and stranded panel titles on shorter pages such as A4 landscape. Long panels
+  still continue across pages.
+- Browser-PDF export now keeps a section heading and any introductory text on
+  the same page as the section's content when they fit. This applies to basic,
+  box, header, tagprops, and footer layouts.
+- Browser-PDF export now starts the browser in the ADR installation directly,
+  avoiding an unnecessary failed first attempt and the empty temporary folders
+  that attempt can leave behind. It no longer logs a warning when the ADR
+  installation ships a different browser build than this release expects.
+  A failed start, for example because of missing system libraries, is reported
+  once with its original cause.
+- Browser-PDF export no longer fails when the ADR installation's browser folder
+  contains extra browser builds, for example after copying a newer ADR package
+  over an older installation.
+- Browser-PDF warnings about a missing or damaged browser package now go to the
+  logger used by the export instead of the package's default logger.
+- A serverless template import that fails no longer leaves part of the template
+  tree in the database.
+- A remote template import checks every template value before uploading, and
+  removes the templates it uploaded if the upload fails.
+- `Service.load_templates` no longer deletes an existing report whose name matches
+  the root of a file that fails to import.
+- `Service.load_templates` no longer crashes with `UnboundLocalError`, `KeyError`
+  or `AttributeError` on a file without a usable root template.
+- Remote template imports attached every grandchild to the last child of its
+  parent (#650).
+- Orphaned templates in a JSON file are reported instead of being silently
+  skipped.
+- Retrying `Image.save` after a failed PNG conversion no longer stores the
+  original image bytes under a `.png` name.
+- `is_enhanced` returns the image to its first page, so a plain multi-page TIFF is
+  stored from its first page instead of a later one.
+- Serverless browser-PDF export keeps normal file permissions on Linux: a new PDF
+  gets the default permissions and a replaced PDF keeps its own.
+- Loading a template file written by `Template.to_json` no longer logs an
+  "extra keys" warning for the `guid` key it contains.
+- Serverless `ADR(db_directory=...)` works with an existing empty directory. It
+  creates `<db_directory>/media` when media falls back to it, instead of raising
+  `InvalidPath`, and no longer creates an unused `<db_directory>/media` when media
+  is configured elsewhere.
+
+## [1.0.0rc4] - 2026-11-02
+
+### Changed
+
+- Raise the minimum runtime dependency versions to the versions bundled with
+  ADR 26.1: requests 2.32.4, Pillow 11.1.0, python-dateutil 2.9.0.post0,
+  pytz 2024.2, psutil 7.2.1, psycopg 3.2.12, and bleach 6.3.0.
+- When the normal browser launch fails for browser-PDF export, for example because
+  the ADR installation ships a different browser build than this release expects,
+  PyDynamicReporting retries once with the browser executable packaged in the ADR
+  installation and logs a warning. It never uses a browser from outside the ADR
+  installation. If the packaged executable is missing, the export raises an
+  `ADRException` that names the incomplete browser build.
+
+### Removed
+
+- Python 3.10 support. The package now requires Python 3.11 through 3.14. Python
+  3.10 is end-of-life, has no upstream fix for the eMudhra certificate incident,
+  and is not supported by Pillow 13.
+
+### Fixed
+
+- Require statsmodels 0.14.5 or later. Earlier statsmodels releases cannot be
+  imported with SciPy 1.16 or later, which made Serverless ADR setup fail.
+
+### Security
+
+- Allow djangorestframework 3.18, which fixes CVE-2026-114136 and CVE-2026-114137.
+- Lock Pillow 13.0.0 and Django 5.2.18 for development installs, and support
+  Pillow 13. 32-bit integer images are still stored as 16-bit PNGs, as they were
+  with earlier Pillow releases.
+- Update Playwright to 1.64.1. Its bundled Node.js 24.22.1 distrusts the
+  compromised eMudhra intermediates, and it uses Chromium 156
+  (`chromium_headless_shell-1248`).
+
+## [1.0.0rc3] - 2026-09-21
+
+### Added
+
+- Serverless items and templates now provide `visualize()` for inline display in
+  Jupyter and other IPython frontends, plus `get_iframe()` for retrieving the same
+  escaped, sandboxed iframe as a string-like object. IPython remains optional, and
+  the existing `render()` methods continue to return raw HTML.
+- Service-mode and serverless browser-PDF exports now accept a public `PDFPageSize`
+  with Letter, Legal, Tabloid, Ledger, and A0 through A6 formats. A3 is the default;
+  setting `page_size=None` enables paired custom `width` and `height` values in
+  pixels, inches, centimeters, or millimeters.
+
+### Fixed
+
+- Browser-PDF layout, pagination, and output now use the selected page's printable
+  dimensions. Wide content is clipped instead of shrinking the whole report,
+  over-height visuals are fitted to the page, headings stay with content that fits,
+  and only genuinely oversized tables, sliders, and report items split across pages.
+- Landscape browser-PDF exports no longer produce a blank first page from a leading
+  layout break.
+- Browser-PDF and standalone HTML export now handle both the `ansys-adr-viewer` tag
+  and its `ansys-nexus-viewer` compatibility alias, while retaining support for
+  legacy viewer classes and correctly inlining scene sources and proxy images.
+
+## [1.0.0rc2] - 2026-09-11
+
+### Added
+
+- Python 3.14 support on Windows and Linux for connected service mode and for
+  Serverless ADR with ADR 27.1. Serverless ADR with ADR 26.1 continues to require
+  Python 3.12.
+- Support for setting up and using Serverless ADR in Jupyter notebooks. Wait for
+  each Serverless ADR operation to finish before starting another from a different
+  cell or background task.
+
+### Fixed
+
+- When `Report.export_pdf()`, `Report.export_browser_pdf()`, or `Report.export_html()`
+  fails, it now reports the specific reason in a `UserWarning` and configured logs
+  while continuing to return `False`.
+
 ## [1.0.0rc1] - 2026-08-27
 
 ### Added

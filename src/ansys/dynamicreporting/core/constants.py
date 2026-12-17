@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -20,9 +20,13 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-DOCKER_REPO_URL = "ghcr.io/ansys-internal/adr_dev"
-DOCKER_DEV_REPO_URL = "ghcr.io/ansys-internal/adr_dev"
+DOCKER_REPO_URL = "ghcr.io/ansys/adr_dev:latest"
+DOCKER_DEV_REPO_URL = "ghcr.io/ansys/adr_dev:latest"
 DOCKER_DEFAULT_PORT = 8000
+
+# The product registers the ADR tag as the canonical 3D viewer and retains the
+# Nexus tag as a compatibility alias backed by the same web component.
+ANSYS_VIEWER_TAGS = ("ansys-adr-viewer", "ansys-nexus-viewer")
 
 LAYOUT_TYPES = (
     "Layout:basic",
@@ -59,7 +63,19 @@ GENERATOR_TYPES = (
 
 REPORT_TYPES = LAYOUT_TYPES + GENERATOR_TYPES
 
+# Lowercase file extensions accepted for media item payloads, shared by the
+# serverless validators, the REST payload setters, and the JSON item import.
+ENHANCED_IMAGE_EXTENSIONS = ("tif", "tiff")
+IMAGE_EXTENSIONS = ("png", "jpg", "jpeg") + ENHANCED_IMAGE_EXTENSIONS
+ANIMATION_EXTENSIONS = ("mp4",)
+SCENE_EXTENSIONS = ("stl", "ply", "csf", "avz", "scdoc", "scdocx", "dsco", "glb", "obj")
+
 JSON_ATTR_KEYS = ("name", "report_type", "tags", "item_filter")
-JSON_NECESSARY_KEYS = ("name", "report_type", "parent", "children")
-JSON_UNNECESSARY_KEYS = ("tags", "params", "sort_selection", "item_filter")
-JSON_TEMPLATE_KEYS = JSON_NECESSARY_KEYS + JSON_UNNECESSARY_KEYS
+# Keys every template entry in a JSON file must have; a missing one fails the load.
+JSON_REQUIRED_KEYS = ("name", "report_type", "parent", "children")
+# Keys a template entry may have. Template.to_dict/to_json write "guid" on every entry (a
+# fresh value on the root, None on children). The loader ignores it, but accepting it lets
+# a saved file load back without an "extra keys" warning.
+JSON_OPTIONAL_KEYS = ("tags", "params", "sort_selection", "item_filter", "guid")
+# Every key the loader accepts; any other key logs an "extra keys" warning.
+JSON_TEMPLATE_KEYS = JSON_REQUIRED_KEYS + JSON_OPTIONAL_KEYS
