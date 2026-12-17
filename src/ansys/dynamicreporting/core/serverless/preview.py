@@ -70,7 +70,7 @@ class _ReportPreviewServer:
     def __init__(
         self,
         *,
-        render_report: Callable[[HttpRequest], str],
+        render_report: Callable[[], str],
         static_directory: Path,
         media_directory: Path,
         static_url: str,
@@ -134,8 +134,8 @@ class _ReportPreviewServer:
         return url
 
     def _report_view(self, request: HttpRequest) -> HttpResponse:
-        """Render the selected report for the current HTTP request."""
-        return HttpResponse(self._render_report(request), content_type="text/html")
+        """Render the selected report again for each page request."""
+        return HttpResponse(self._render_report(), content_type="text/html")
 
     @staticmethod
     def _asset_route(url: str, directory: Path) -> URLPattern:
@@ -211,19 +211,26 @@ def _preview_report(
     except Exception as e:
         raise ADRException(f"Report preview setup failed: {e}") from e
 
-    def render_for_request(request: HttpRequest) -> str:
+    def render_report() -> str:
+        # ADR.render_report() looks the report up again on every call, so a page refresh
+        # shows saved changes. It renders with ADR's own request, which is None unless ADR
+        # is embedded in a web server. Passing the preview's HTTP request instead would make
+        # the product templates link items through ADR server routes that the preview lacks.
         try:
-            return Template.get(**kwargs).render(
+            return adr.render_report(
                 context=context,
                 item_filter=item_filter,
                 embed_scene_data=embed_scene_data,
-                request=request,
+                **kwargs,
             )
-        except Exception as e:
-            raise ADRException(f"Report rendering failed: {e}") from e
+        except ADRException:
+            # Django answers with a generic 500 page and, with DEBUG off, prints nothing,
+            # so this record is the only place that names the report and the cause.
+            adr._logger.error("Report preview rendering failed for %s.", kwargs, exc_info=True)
+            raise
 
     server = _ReportPreviewServer(
-        render_report=render_for_request,
+        render_report=render_report,
         static_directory=adr._static_directory,
         media_directory=adr._media_directory,
         static_url=adr._static_url,

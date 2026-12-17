@@ -48,7 +48,7 @@ def _make_preview_server(
     media_directory = tmp_path / "media"
     media_directory.mkdir(exist_ok=True)
     return _ReportPreviewServer(
-        render_report=render_report or (lambda request: "<html></html>"),
+        render_report=render_report or (lambda: "<html></html>"),
         static_directory=static_directory,
         media_directory=media_directory,
         static_url=static_url,
@@ -89,14 +89,14 @@ def test_preview_server_routes_report_and_configured_asset_directories(tmp_path)
 
 
 @pytest.mark.unit
-def test_preview_server_passes_the_live_request_to_the_renderer(tmp_path, monkeypatch):
-    """Each page request should render fresh HTML with that Django request."""
+def test_preview_server_renders_the_report_without_the_http_request(tmp_path, monkeypatch):
+    """Each page request should render fresh HTML without passing the HTTP request on."""
     request = object()
-    rendered_requests = []
+    render_calls = []
     response_arguments = {}
 
-    def render_report(current_request):
-        rendered_requests.append(current_request)
+    def render_report():
+        render_calls.append("rendered")
         return "<html><body>report</body></html>"
 
     def fake_http_response(content, *, content_type):
@@ -109,7 +109,7 @@ def test_preview_server_passes_the_live_request_to_the_renderer(tmp_path, monkey
     response = server._report_view(request)
 
     assert response is response_arguments
-    assert rendered_requests == [request]
+    assert render_calls == ["rendered"]
     assert response_arguments == {
         "content": "<html><body>report</body></html>",
         "content_type": "text/html",
@@ -210,6 +210,7 @@ def _bare_adr(tmp_path: Path) -> ADR:
     adr._static_url = "/static/"
     adr._media_url = "/media/"
     adr._logger = Mock()
+    adr._request = None
     return adr
 
 
@@ -219,7 +220,6 @@ def test_preview_report_forwards_render_and_server_options(tmp_path, monkeypatch
     adr = _bare_adr(tmp_path)
     monkeypatch.setattr(ADR, "ensure_setup", classmethod(lambda cls: None))
 
-    request = object()
     render_calls = []
 
     class FakeTemplate:
@@ -239,7 +239,7 @@ def test_preview_report_forwards_render_and_server_options(tmp_path, monkeypatch
 
         def serve_forever(self, *, open_browser):
             server_arguments["open_browser"] = open_browser
-            server_arguments["rendered_html"] = server_arguments["render_report"](request)
+            server_arguments["rendered_html"] = server_arguments["render_report"]()
 
     monkeypatch.setattr(
         preview_module,
@@ -266,7 +266,7 @@ def test_preview_report_forwards_render_and_server_options(tmp_path, monkeypatch
             "context": {"plotly": 1},
             "item_filter": "A|i_tags|cont|preview;",
             "embed_scene_data": True,
-            "request": request,
+            "request": None,
         }
     ]
     assert server_arguments["static_directory"] == tmp_path / "static"
