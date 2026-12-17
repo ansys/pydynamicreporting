@@ -39,13 +39,11 @@ Examples
     my_img.item_image = 'Image_to_push_on_report'
 
 """
-import os.path
 import requests
 import sys
 from typing import Optional
 
 from .adr_utils import in_ipynb, table_attr, type_maps
-from .utils.report_utils import PIL_image_to_data
 import webbrowser
 
 try:
@@ -159,20 +157,8 @@ class Item:
         if self.type == "text":
             self.item.set_payload_html(value)
         elif self.type == "image":
-            # If the image is passed as a file, first open it. Otherwise, directly
-            # pass it as a payload value
-            if os.path.exists(value):
-                # if PNG image, then simply read it.
-                if value.capitalize().endswith('png'):
-                    with open(value, "rb") as fb:
-                        img = fb.read()
-                if value.capitalize().endswith(('jpg', 'jpeg', 'tiff', 'tif')):
-                # If jpg or tiff, then convert to png buffer first
-                    tmp_img = PIL_image_to_data(value)
-                    img = tmp_img['file_data']
-            else:
-                img = value
-            self.item.set_payload_image(img)
+            # set_payload_image accepts a file path as well as image data.
+            self.item.set_payload_image(value)
         elif self.type == "scene":
             self.item.set_payload_scene(value)
         elif self.type == "table":

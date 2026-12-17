@@ -138,6 +138,9 @@ Recommended practice for external venv usage:
 - For the previous supported ADR line, use the matching constraints file when
   one is provided. For example, ``1.x`` also supports ADR ``26.1``, and
   ``constraints/v261.txt`` documents that release profile.
+- The ADR ``26.1`` profile keeps Django 4.2 and Django REST Framework 3.15, so
+  it does not include the newer Django or Django REST Framework security
+  updates. Use ADR ``27.1`` to get them.
 - The ADR ``26.1`` constraint profile is not supported on Python 3.14. Use
   Python 3.12 for Serverless ADR with ADR ``26.1``.
 - Keep one external virtual environment per product release family.
@@ -244,6 +247,19 @@ Guidelines
 - To use different database/media/static directories in the same application, **spawn a subprocess** per configuration.
 - Keep child scripts small: set directories, call ``setup()``, do the work, exit.
 - On Windows, ensure subprocess entry points are guarded with ``if __name__ == "__main__":``.
+
+Secret key in web applications
+------------------------------
+
+If ``CEI_NEXUS_SECRET_KEY`` is not set, Serverless ADR uses a random secret key that
+is different in every process. Web applications that embed Serverless ADR must set
+``CEI_NEXUS_SECRET_KEY`` to the same value in every worker process. Otherwise,
+restarting the application signs users out, and sessions and CSRF tokens fail when
+requests reach a different worker.
+
+.. code-block:: bash
+
+    export CEI_NEXUS_SECRET_KEY="a-long-random-secret"
 
 Serverless ADR Usage Within Django Apps
 ---------------------------------------

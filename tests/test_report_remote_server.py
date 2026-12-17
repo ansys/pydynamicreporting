@@ -1,4 +1,4 @@
-# Copyright (C) 2023 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2023 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -20,6 +20,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+import json
 import logging
 from os import environ
 from pathlib import Path
@@ -32,14 +33,18 @@ from unittest.mock import Mock
 import pytest
 import requests
 
-from ansys.dynamicreporting.core import Service, common_utils
+from ansys.dynamicreporting.core import PDFPageSize, Service, common_utils
 from ansys.dynamicreporting.core.compatibility import (
     AUTO_DETECT_INSTALL_VERSIONS,
     SUPPORTED_PRODUCT_LINES,
     product_release_to_install_version,
 )
 from ansys.dynamicreporting.core.constants import DOCKER_DEV_REPO_URL
-from ansys.dynamicreporting.core.exceptions import ADRException, UnsupportedServerVersionError
+from ansys.dynamicreporting.core.exceptions import (
+    ADRException,
+    JSONImportError,
+    UnsupportedServerVersionError,
+)
 from ansys.dynamicreporting.core.utils import exceptions as e
 from ansys.dynamicreporting.core.utils import report_download_html as rd
 from ansys.dynamicreporting.core.utils import report_objects as ro
@@ -55,6 +60,116 @@ def _supported_server_install_version() -> str:
 def _unsupported_server_install_version() -> str:
     """Return a server install version just before the current client support window."""
     return str(product_release_to_install_version(f"{int(SUPPORTED_PRODUCT_LINES[0]) - 1}.1"))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("sort_selection", ["", "all", "first", "last"])
+def test_populate_template_accepts_optional_fields(sort_selection):
+    attributes = {
+        "name": "Root",
+        "report_type": "Layout:basic",
+        "parent": None,
+        "children": [],
+        "sort_selection": sort_selection,
+    }
+    server = r.Server()
+
+    template = common_utils.populate_template(
+        "Template_0", attributes, None, server.create_template
+    )
+
+    assert template.get_sort_selection() == sort_selection
+    assert template.get_filter() == ""
+
+
+@pytest.mark.unit
+def test_remote_load_templates_rejects_a_malformed_file_before_creation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sample_file = Path(__file__).parent / "test_data" / "sample.json"
+    templates = json.loads(sample_file.read_text(encoding="utf-8"))
+    templates["Template_0"]["children"].remove("Template_1")
+
+    client = r.Server()
+    writer = Mock(side_effect=AssertionError("Invalid templates must not be persisted"))
+    monkeypatch.setattr(client, "put_objects", writer)
+    factory = Mock(side_effect=AssertionError("Invalid templates must not be created"))
+    monkeypatch.setattr(client, "_populate_template", factory)
+
+    with pytest.raises(JSONImportError, match="Orphaned"):
+        client.load_templates(templates)
+
+    factory.assert_not_called()
+    writer.assert_not_called()
+
+
+@pytest.mark.unit
+def test_load_templates_preserves_remote_branch_parents(monkeypatch):
+    sample_file = Path(__file__).parent / "test_data" / "sample.json"
+    templates = json.loads(sample_file.read_text(encoding="utf-8"))
+    templates["Template_1"]["children"] = ["Template_4"]
+    templates["Template_4"] = dict(templates["Template_3"], name="E", parent="Template_1")
+    server = r.Server()
+    save_templates = Mock(return_value=requests.codes.ok)
+    monkeypatch.setattr(server, "put_objects", save_templates)
+
+    server.load_templates(templates)
+
+    (saved_templates,) = save_templates.call_args.args
+    by_name = {template.name: template for template in saved_templates}
+    assert set(by_name) == {"A", "B", "C", "D", "E"}
+    assert by_name["E"].parent == by_name["B"].guid
+    assert by_name["D"].parent == by_name["C"].guid
+
+
+@pytest.mark.unit
+def test_remote_load_templates_uploads_nothing_when_a_setter_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sample_file = Path(__file__).parent / "test_data" / "sample.json"
+    templates = json.loads(sample_file.read_text(encoding="utf-8"))
+    templates["Template_3"]["sort_selection"] = "invalid"
+    server = r.Server()
+    put_objects = Mock()
+    del_objects = Mock()
+    monkeypatch.setattr(server, "put_objects", put_objects)
+    monkeypatch.setattr(server, "del_objects", del_objects)
+
+    with pytest.raises(JSONImportError) as exc_info:
+        server.load_templates(templates)
+
+    assert isinstance(exc_info.value.__cause__, ValueError)
+    put_objects.assert_not_called()
+    del_objects.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "status, error",
+    [(requests.codes.internal_server_error, None), (None, RuntimeError("connection lost"))],
+)
+def test_remote_load_templates_removes_a_failed_upload(
+    monkeypatch: pytest.MonkeyPatch, status: int | None, error: RuntimeError | None
+) -> None:
+    sample_file = Path(__file__).parent / "test_data" / "sample.json"
+    templates = json.loads(sample_file.read_text(encoding="utf-8"))
+    server = r.Server()
+    put_objects = Mock(return_value=status, side_effect=error)
+    del_objects = Mock(return_value=requests.codes.ok)
+    monkeypatch.setattr(server, "put_objects", put_objects)
+    monkeypatch.setattr(server, "del_objects", del_objects)
+
+    with pytest.raises(JSONImportError):
+        server.load_templates(templates)
+
+    put_objects.assert_called_once()
+    (uploaded,) = put_objects.call_args.args
+    assert len(uploaded) == 4
+    assert {template.name for template in uploaded} == {"A", "B", "C", "D"}
+    assert uploaded[0].name == "A"
+    assert [delete_call.args for delete_call in del_objects.call_args_list] == [
+        ([template],) for template in reversed(uploaded)
+    ]
 
 
 def test_copy_item(adr_service_query, tmp_path, get_exec) -> None:
@@ -605,6 +720,8 @@ def test_export_browser_pdf_renders_live_report_url(tmp_path, monkeypatch) -> No
     )
 
     class FakeRenderer:
+        # Capture the live-render boundary without launching Chromium; lower-level
+        # renderer tests own page validation and browser behavior.
         def __init__(
             self,
             url,
@@ -612,6 +729,9 @@ def test_export_browser_pdf_renders_live_report_url(tmp_path, monkeypatch) -> No
             auth_cookies=None,
             landscape=False,
             margins=None,
+            page_size=PDFPageSize.A3,
+            width=None,
+            height=None,
             render_timeout=30.0,
             ansys_installation=None,
             ansys_version=None,
@@ -621,6 +741,9 @@ def test_export_browser_pdf_renders_live_report_url(tmp_path, monkeypatch) -> No
             captured["renderer_auth_cookies"] = auth_cookies
             captured["renderer_landscape"] = landscape
             captured["renderer_margins"] = margins
+            captured["renderer_page_size"] = page_size
+            captured["renderer_width"] = width
+            captured["renderer_height"] = height
             captured["renderer_render_timeout"] = render_timeout
             captured["renderer_ansys_installation"] = ansys_installation
             captured["renderer_ansys_version"] = ansys_version
@@ -646,6 +769,9 @@ def test_export_browser_pdf_renders_live_report_url(tmp_path, monkeypatch) -> No
         item_filter="A|i_tags|cont|dp=dp227;",
         landscape=True,
         margins=margins,
+        page_size=None,
+        width="12in",
+        height="18in",
         render_timeout=12.5,
         ansys_installation="/opt/ansys/v271",
         ansys_version=271,
@@ -661,8 +787,13 @@ def test_export_browser_pdf_renders_live_report_url(tmp_path, monkeypatch) -> No
         "csrftoken",
         "sessionid",
     ]
+    # Custom dimensions must reach the shared renderer unchanged; this layer
+    # only constructs the authenticated live-report URL and writes returned bytes.
     assert captured["renderer_landscape"] is True
     assert captured["renderer_margins"] == margins
+    assert captured["renderer_page_size"] is None
+    assert captured["renderer_width"] == "12in"
+    assert captured["renderer_height"] == "18in"
     assert captured["renderer_render_timeout"] == 12.5
     # The connected service's local install is forwarded so the renderer uses the packed browser.
     assert captured["renderer_ansys_installation"] == "/opt/ansys/v271"
@@ -714,6 +845,8 @@ def test_export_browser_pdf_wraps_renderer_failures(tmp_path, monkeypatch) -> No
         return "http://127.0.0.1:8000/reports/report_display/?view=report-guid&print=pdf"
 
     class FakeRenderer:
+        # Accept the complete production signature so this failure test catches
+        # wrapping behavior without masking argument-forwarding regressions.
         def __init__(
             self,
             url,
@@ -721,6 +854,9 @@ def test_export_browser_pdf_wraps_renderer_failures(tmp_path, monkeypatch) -> No
             auth_cookies=None,
             landscape=False,
             margins=None,
+            page_size=PDFPageSize.A3,
+            width=None,
+            height=None,
             render_timeout=30.0,
             ansys_installation=None,
             ansys_version=None,
@@ -1639,9 +1775,8 @@ def test_check_templates_id_name(adr_service_create) -> bool:
         },
     }
     with pytest.raises(
-        e.TemplateEditorJSONLoadingError,
-        match="The loaded JSON file has an invalid template name: 'WRONG_NAME' as the key.\n"
-        "Please note that the naming convention is 'Template_{NONE_NEGATIVE_NUMBER}'",
+        JSONImportError,
+        match=re.escape("Missing parent template 'Template_0' for 'Template_1'."),
     ):
         server.load_templates(templates_json)
 
@@ -1692,12 +1827,8 @@ def test_check_templates_parent_name(adr_service_create) -> bool:
         },
     }
     with pytest.raises(
-        e.TemplateEditorJSONLoadingError,
-        match=(
-            "The loaded JSON file has an invalid template name: 'WRONG_NAME' "
-            "that does not have the correct name convention under the key: 'parent' of 'Template_1'\n"
-            "Please note that the naming convention is 'Template_{NONE_NEGATIVE_NUMBER}'"
-        ),
+        JSONImportError,
+        match=re.escape("Missing parent template 'WRONG_NAME' for 'Template_1'."),
     ):
         server.load_templates(templates_json)
     templates = server.get_objects(objtype=ro.TemplateREST)
@@ -1750,12 +1881,8 @@ def test_check_templates_children_name(adr_service_create) -> bool:
         },
     }
     with pytest.raises(
-        e.TemplateEditorJSONLoadingError,
-        match=(
-            "The loaded JSON file has an invalid template name: 'WRONG_NAME' "
-            "that does not have the correct name convention under the key: 'children' of 'Template_0'\n"
-            "Please note that the naming convention is 'Template_{NONE_NEGATIVE_NUMBER}'"
-        ),
+        JSONImportError,
+        match=re.escape("Missing child template 'WRONG_NAME' under 'Template_0'."),
     ):
         server.load_templates(templates_json)
 
@@ -1806,7 +1933,7 @@ def test_check_templates_missing_necessary_key(adr_service_create) -> bool:
         },
     }
     with pytest.raises(
-        e.TemplateEditorJSONLoadingError,
+        JSONImportError,
         match=(
             "The loaded JSON file is missing a necessary key: 'name'\n"
             "Please check the entries under 'Template_0'."
@@ -1938,7 +2065,7 @@ def test_check_templates_report_type(adr_service_create) -> bool:
         },
     }
     with pytest.raises(
-        e.TemplateEditorJSONLoadingError,
+        JSONImportError,
         match=("The loaded JSON file has an invalid 'report_type' value: 'Layout:WRONG'"),
     ):
         server.load_templates(templates_json)
@@ -1990,7 +2117,7 @@ def test_check_templates_item_filter_parts(adr_service_create) -> bool:
         },
     }
     with pytest.raises(
-        e.TemplateEditorJSONLoadingError,
+        JSONImportError,
         match=(
             "The loaded JSON file does not follow the correct item_filter convention!\n"
             "Each part should be divided by '|', while the input is 'A|d_name|cont' under 'Template_0', which does not have 4 '|'s"
@@ -2045,7 +2172,7 @@ def test_check_templates_item_filter_part0(adr_service_create) -> bool:
         },
     }
     with pytest.raises(
-        e.TemplateEditorJSONLoadingError,
+        JSONImportError,
         match=(
             "The loaded JSON file does not follow the correct item_filter convention!\n"
             "The first part of the filter can only be 'A' or 'O', while the first part of the input is 'W' under 'Template_0'"
@@ -2100,7 +2227,7 @@ def test_check_templates_item_filter_part1(adr_service_create) -> bool:
         },
     }
     with pytest.raises(
-        e.TemplateEditorJSONLoadingError,
+        JSONImportError,
         match=re.escape(
             "The loaded JSON file does not follow the correct item_filter convention!\n"
             "The second part of the filter can only be '['i_', 's_', 'd_', 't_']', while the second part of the input is 'w_name' under 'Template_0'"

@@ -65,7 +65,7 @@ report_remote_server.launch_local_database_server
       raise_exception=False,
       use_system_tray=None,
       server_timeout=180.0,
-      **kwargs
+      **kwargs,
   )
 
 
