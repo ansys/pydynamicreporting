@@ -369,7 +369,7 @@ class _ReportPreviewServer:
         """Run the report preview until interrupted."""
         urlconf = self._build_urlconf()
         allowed_hosts = list(settings.ALLOWED_HOSTS)
-        for host in (self._host, "localhost", "127.0.0.1", "[::1]"):
+        for host in (self._host, "localhost", _IPV4_LOOPBACK_ADDRESS, "[::1]"):
             if host not in allowed_hosts:
                 allowed_hosts.append(host)
 
