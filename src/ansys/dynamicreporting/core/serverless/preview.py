@@ -26,8 +26,8 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 import logging
 from pathlib import Path
-import platform
 import re
+import socket
 import sys
 import threading
 from types import ModuleType
@@ -130,11 +130,24 @@ class _PreviewWSGIServer(WSGIServer):
     """Single-threaded WSGI server that fails on a busy port and stops on Ctrl+C."""
 
     # On Windows, SO_REUSEADDR lets a second socket bind a port that another socket already
-    # listens on ("Using SO_REUSEADDR and SO_EXCLUSIVEADDRUSE", Microsoft Learn), so a busy
-    # port would not raise OSError. Elsewhere, SO_REUSEADDR only allows binding while an
-    # earlier socket on the port waits in TIME_WAIT, so a quick restart still works.
-    allow_reuse_address: bool = not platform.system().lower().startswith("win")
+    # listens on, so a busy port would not raise OSError. Elsewhere, SO_REUSEADDR only allows
+    # binding while an earlier socket on the port waits in TIME_WAIT, so a quick restart still
+    # works. Windows allows that restart without the option.
+    allow_reuse_address: bool = sys.platform != "win32"
     _interrupted: bool = False
+
+    def server_bind(self) -> None:
+        """Bind the server socket, with exclusive use of the address on Windows."""
+        if sys.platform == "win32":
+            # Without SO_EXCLUSIVEADDRUSE, Windows lets a socket on the wildcard address and
+            # one on a specific address share a port. For example, a preview on 0.0.0.0:8000
+            # could start while another server listens on 127.0.0.1:8000, and that server
+            # would keep receiving the local requests. The option makes such a bind fail with
+            # OSError, for the preview and for a socket bound after it. Windows still lets
+            # the preview bind 127.0.0.1 while another program listens on 0.0.0.0 without
+            # the option ("Using SO_REUSEADDR and SO_EXCLUSIVEADDRUSE", Microsoft Learn).
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def set_app(self, application: WSGIApplication) -> None:
         """Install the application, recording a Ctrl+C that arrives during a request."""
