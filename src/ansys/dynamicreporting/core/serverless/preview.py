@@ -97,7 +97,19 @@ def _prefixes_overlap(first: str, second: str) -> bool:
 
 @contextmanager
 def _server_settings(urlconf: ModuleType, allowed_hosts: list[str]) -> Iterator[None]:
-    """Install the preview URL configuration for the lifetime of the server."""
+    """Install the preview URL configuration for the lifetime of the server.
+
+    On exit, both settings get their previous values back. ``ROOT_URLCONF`` is deleted
+    again when it was not set before, as in the ADR serverless settings.
+    """
+    # Django's documentation advises against changing settings at runtime. The preview does
+    # so because Django's WSGI handler reads ROOT_URLCONF on every request and get_host()
+    # checks ALLOWED_HOSTS, while the ADR serverless settings define no URL configuration
+    # and allow no host. Two parts rely on behavior that Django does not document, so a
+    # Django upgrade could break them: URLResolver accepts a module object as ROOT_URLCONF,
+    # which the documentation describes as an import path, and clear_url_caches(), which the
+    # django.urls reference omits, drops the resolver cached for the previous value.
+    had_urlconf = hasattr(settings, "ROOT_URLCONF")
     original_urlconf = getattr(settings, "ROOT_URLCONF", None)
     original_allowed_hosts = settings.ALLOWED_HOSTS
     settings.ROOT_URLCONF = urlconf
@@ -106,7 +118,10 @@ def _server_settings(urlconf: ModuleType, allowed_hosts: list[str]) -> Iterator[
     try:
         yield
     finally:
-        settings.ROOT_URLCONF = original_urlconf
+        if had_urlconf:
+            settings.ROOT_URLCONF = original_urlconf
+        else:
+            del settings.ROOT_URLCONF
         settings.ALLOWED_HOSTS = original_allowed_hosts
         clear_url_caches()
 

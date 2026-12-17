@@ -50,6 +50,10 @@ accepted by ``render_report()``:
 The default URL is ``http://127.0.0.1:8000/``. The function opens that URL in
 the default browser and blocks until you press ``Ctrl+C``.
 
+Starting the preview applies Django's logging configuration again, as
+``setup()`` does, so a log file that your code opened with mode ``"w"`` after
+``setup()`` stops receiving records.
+
 Pass rendering options when the preview needs a filter or custom context:
 
 .. code-block:: python
