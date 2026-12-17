@@ -310,10 +310,10 @@ class _ReportPreviewServer:
         # shell as HTML export so browsers use standards mode; light mode matches the default
         # of ADR's export methods. The product template starts the fragment with a UTF-8 byte
         # order mark. A browser drops that mark at the start of a document, but inside <body>
-        # it adds an empty line above the report, so '﻿<div class="body-content m-1">'
+        # it adds an empty line above the report, so '\ufeff<div class="body-content m-1">'
         # becomes '<div class="body-content m-1">'.
         document = _wrap_html_document(
-            self._render_report().removeprefix("﻿"),
+            self._render_report().removeprefix("\ufeff"),
             dark_mode=False,
             favicon_url=f"{self._static_url}{_FAVICON_STATIC_PATH}",
         )
