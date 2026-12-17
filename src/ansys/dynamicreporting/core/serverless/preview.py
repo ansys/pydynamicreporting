@@ -42,10 +42,15 @@ from django.views.static import serve
 
 from ..constants import MAX_TCP_PORT, MIN_TCP_PORT
 from ..exceptions import ADRException, ImproperlyConfiguredError, InvalidPath
+from .html_exporter import _wrap_html_document
 from .template import Template
 
 if TYPE_CHECKING:
     from .adr import ADR
+
+# Page icon inside the collected static files. The product's own report page links the
+# same file, so "/static/" serves it as "/static/favicon/favicon.ico".
+_FAVICON_STATIC_PATH = "favicon/favicon.ico"
 
 
 @contextmanager
@@ -144,7 +149,16 @@ class _ReportPreviewServer:
 
     def _report_view(self, request: HttpRequest) -> HttpResponse:
         """Render the selected report again for each page request."""
-        return HttpResponse(self._render_report(), content_type="text/html")
+        # The report renders as a fragment without a doctype. Wrap it in the same document
+        # shell as HTML export so browsers use standards mode; light mode matches the default
+        # of ADR's export methods.
+        document = _wrap_html_document(
+            self._render_report(),
+            dark_mode=False,
+            favicon_url=f"{self._static_url}{_FAVICON_STATIC_PATH}",
+        )
+        # Django's default content type, "text/html; charset=utf-8", declares the encoding.
+        return HttpResponse(document)
 
     @staticmethod
     def _asset_route(url: str, directory: Path) -> URLPattern:

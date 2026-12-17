@@ -97,10 +97,10 @@ def test_preview_server_renders_the_report_without_the_http_request(tmp_path, mo
 
     def render_report():
         render_calls.append("rendered")
-        return "<html><body>report</body></html>"
+        return '<div class="body-content m-1">report</div>'
 
-    def fake_http_response(content, *, content_type):
-        response_arguments.update(content=content, content_type=content_type)
+    def fake_http_response(content):
+        response_arguments.update(content=content)
         return response_arguments
 
     monkeypatch.setattr(preview_module, "HttpResponse", fake_http_response)
@@ -110,10 +110,10 @@ def test_preview_server_renders_the_report_without_the_http_request(tmp_path, mo
 
     assert response is response_arguments
     assert render_calls == ["rendered"]
-    assert response_arguments == {
-        "content": "<html><body>report</body></html>",
-        "content_type": "text/html",
-    }
+    document = response_arguments["content"]
+    assert document.lstrip().startswith("<!DOCTYPE html>")
+    assert '<meta charset="UTF-8"/>' in document
+    assert '<body style="padding: 0;">\n<div class="body-content m-1">report</div>' in document
 
 
 @pytest.mark.unit
