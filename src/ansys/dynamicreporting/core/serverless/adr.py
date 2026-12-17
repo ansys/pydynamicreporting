@@ -1142,7 +1142,12 @@ class ADR:
         Returns
         -------
         dict[str, str]
-            URL prefixes mapped to absolute static directory paths.
+            URL prefixes mapped to absolute static directory paths. For
+            example, for version 261 and ``static_url="/adr-static/"``, the
+            keys are ``/adr-static/``, ``/static/`` and ``/ansys261/``. The
+            first two map to the ``nexus261/django/static`` directory under
+            :attr:`ansys_installation`, and ``/ansys261/`` maps to its
+            ``ansys261`` subfolder.
 
         Raises
         ------
@@ -1211,6 +1216,9 @@ class ADR:
                 f"The Ansys installation static directory does not exist: '{static_root}'."
             )
 
+        # Viewer modules, Draco decoders and 3D proxy images are requested under
+        # /ansys<version>/ whatever static_url is, for example
+        # /ansys261/nexus/images/proxy_viewer.png, so this route is always returned.
         version_url = f"/ansys{self._ansys_version}/"
         version_static_root = (static_root / f"ansys{self._ansys_version}").resolve()
         if not version_static_root.is_dir():
@@ -1219,6 +1227,10 @@ class ADR:
                 f"'{version_static_root}'."
             )
 
+        # static_url may be CANONICAL_STATIC_URL because both routes serve
+        # static_root. Any other overlap gives one URL two targets: with
+        # static_url="/ansys261/nexus/", /ansys261/nexus/x would map to both
+        # static_root/x and static_root/ansys261/nexus/x.
         for reserved_url in (CANONICAL_STATIC_URL, version_url):
             if static_url == reserved_url and reserved_url == CANONICAL_STATIC_URL:
                 continue
@@ -1232,6 +1244,9 @@ class ADR:
                     f"ADR static prefix '{reserved_url}'."
                 )
 
+        # Product pages also request some assets under CANONICAL_STATIC_URL, for
+        # example /static/website/content/adr-web-components.css, so that route is
+        # always returned. setdefault adds nothing when static_url is that prefix.
         routes = {static_url: str(static_root)}
         routes.setdefault(CANONICAL_STATIC_URL, str(static_root))
         routes[version_url] = str(version_static_root)
