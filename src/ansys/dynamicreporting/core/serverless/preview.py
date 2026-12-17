@@ -55,6 +55,12 @@ if TYPE_CHECKING:
 # same file, so "/static/" serves it as "/static/favicon/favicon.ico".
 _FAVICON_STATIC_PATH = "favicon/favicon.ico"
 
+# A server bound to the IPv4 wildcard address listens on every interface, but a browser
+# cannot open that address on Windows: connect() fails with WSAEADDRNOTAVAIL. The preview
+# opens and logs the loopback address instead.
+_IPV4_WILDCARD_ADDRESS = "0.0.0.0"
+_IPV4_LOOPBACK_ADDRESS = "127.0.0.1"
+
 # How long the preview waits for a client to send its request line and headers. The server
 # handles one connection at a time, and browsers open connections in advance that may never
 # carry a request. Without a limit, one such connection would hold up every other request
@@ -311,9 +317,21 @@ class _ReportPreviewServer:
                 server_class=_PreviewWSGIServer,
                 handler_class=_PreviewRequestHandler,
             ) as httpd:
-                url = f"http://{self._host}:{httpd.server_port}/"
+                browser_host = (
+                    _IPV4_LOOPBACK_ADDRESS if self._host == _IPV4_WILDCARD_ADDRESS else self._host
+                )
+                # For example "http://127.0.0.1:8000/".
+                url = f"http://{browser_host}:{httpd.server_port}/"
+                # For example " (listening on 0.0.0.0:8000)" when the URL uses another address.
+                listening = (
+                    ""
+                    if browser_host == self._host
+                    else f" (listening on {self._host}:{httpd.server_port})"
+                )
                 self._logger.info(
-                    "Previewing the serverless ADR report at %s. Press Ctrl+C to stop.", url
+                    "Previewing the serverless ADR report at %s%s. Press Ctrl+C to stop.",
+                    url,
+                    listening,
                 )
                 if open_browser:
                     webbrowser.open_new_tab(url)
