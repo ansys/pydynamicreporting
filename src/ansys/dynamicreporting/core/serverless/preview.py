@@ -40,6 +40,7 @@ from django.urls import clear_url_caches, path, re_path
 from django.urls.resolvers import URLPattern
 from django.views.static import serve
 
+from ..constants import MAX_TCP_PORT, MIN_TCP_PORT
 from ..exceptions import ADRException, ImproperlyConfiguredError, InvalidPath
 from .template import Template
 
@@ -93,9 +94,13 @@ class _ReportPreviewServer:
             )
         if not isinstance(host, str) or not host:
             raise ImproperlyConfiguredError("The 'host' option must be a non-empty string.")
-        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        if (
+            isinstance(port, bool)
+            or not isinstance(port, int)
+            or not MIN_TCP_PORT <= port <= MAX_TCP_PORT
+        ):
             raise ImproperlyConfiguredError(
-                "The 'port' option must be an integer between 1 and 65535."
+                f"The 'port' option must be an integer between {MIN_TCP_PORT} and {MAX_TCP_PORT}."
             )
 
         self._host = host
@@ -180,15 +185,19 @@ class _ReportPreviewServer:
 def _preview_report(
     adr: "ADR",
     *,
-    host: str = "127.0.0.1",
-    port: int = 8000,
-    open_browser: bool = True,
-    context: dict | None = None,
-    item_filter: str = "",
-    embed_scene_data: bool = False,
+    host: str,
+    port: int,
+    open_browser: bool,
+    context: dict | None,
+    item_filter: str,
+    embed_scene_data: bool,
     **kwargs: Any,
 ) -> None:
-    """Run a local browser preview for a report from an ADR instance."""
+    """Run a local browser preview for a report from an ADR instance.
+
+    ``ADR.preview_report`` documents the options and passes all of them, so this
+    function declares no defaults of its own.
+    """
     adr.ensure_setup()
     if not kwargs:
         raise ADRException("At least one keyword argument must be provided to fetch the report.")

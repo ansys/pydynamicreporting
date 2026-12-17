@@ -24,6 +24,14 @@ DOCKER_REPO_URL = "ghcr.io/ansys/adr_dev:latest"
 DOCKER_DEV_REPO_URL = "ghcr.io/ansys/adr_dev:latest"
 DOCKER_DEFAULT_PORT = 8000
 
+# Default address and port of the local server that ``ADR.preview_report`` starts.
+PREVIEW_DEFAULT_HOST = "127.0.0.1"
+PREVIEW_DEFAULT_PORT = 8000
+# Range of fixed TCP port numbers that a server can listen on. Port 0 is excluded
+# because it asks the operating system for any free port.
+MIN_TCP_PORT = 1
+MAX_TCP_PORT = 65535
+
 # The product registers the ADR tag as the canonical 3D viewer and retains the
 # Nexus tag as a compatibility alias backed by the same web component.
 ANSYS_VIEWER_TAGS = ("ansys-adr-viewer", "ansys-nexus-viewer")

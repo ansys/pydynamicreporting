@@ -76,6 +76,7 @@ from ..common_utils import (
     resolve_install_info,
     validate_template_tree,
 )
+from ..constants import PREVIEW_DEFAULT_HOST, PREVIEW_DEFAULT_PORT
 from ..docker_support import DockerLauncher
 from ..exceptions import (
     ADRException,
@@ -1581,8 +1582,8 @@ class ADR:
     def preview_report(
         self,
         *,
-        host: str = "127.0.0.1",
-        port: int = 8000,
+        host: str = PREVIEW_DEFAULT_HOST,
+        port: int = PREVIEW_DEFAULT_PORT,
         open_browser: bool = True,
         context: dict | None = None,
         item_filter: str = "",
