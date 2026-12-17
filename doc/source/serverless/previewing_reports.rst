@@ -85,13 +85,14 @@ and debugging. It does not provide authentication, TLS, or the hardening
 expected from a production web server. The default host binds only to the local
 machine.
 
-The preview answers only requests addressed to the ``host`` value,
-``localhost``, ``127.0.0.1``, ``[::1]``, or a host name in Django's
-``ALLOWED_HOSTS`` setting. It returns HTTP 400 for any other host name. For
-example, a preview started with ``host="0.0.0.0"`` returns 400 to a request
-that uses another name or address of the machine.
+The preview serves the report and its files only to requests addressed to the
+``host`` value, ``localhost``, ``127.0.0.1``, ``[::1]``, or a host name in
+Django's ``ALLOWED_HOSTS`` setting, and returns HTTP 400 to any other host
+name. For example, a preview started with ``host="0.0.0.0"`` returns 400 to a
+request that uses another name or address of the machine.
 
 For a long-running application, call ``render_report()`` from the application's
 request handler and configure that application or its front-end server to map
-``static_url`` and ``media_url`` to the corresponding ADR directories. See
-:doc:`embedding_reports` for the embedding pattern.
+``static_url`` and ``media_url`` to the corresponding ADR directories, and
+``/ansys<version>/`` to the ``ansys<version>`` folder of ``static_directory``.
+See :doc:`embedding_reports` for the embedding pattern.
