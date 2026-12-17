@@ -67,6 +67,15 @@ def _server_settings(urlconf: ModuleType, allowed_hosts: list[str]) -> Iterator[
 class _ReportPreviewServer:
     """Serve one report preview and its collected static and media files."""
 
+    _render_report: Callable[[], str]
+    _static_directory: Path
+    _media_directory: Path
+    _static_url: str
+    _media_url: str
+    _host: str
+    _port: int
+    _logger: logging.Logger
+
     def __init__(
         self,
         *,
