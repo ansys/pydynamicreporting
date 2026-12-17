@@ -349,7 +349,15 @@ class _ReportPreviewServer:
 
     def _open_browser(self, url: str) -> None:
         """Open the report preview in a new browser tab, or log its URL if none opens."""
-        if not webbrowser.open_new_tab(url):
+        try:
+            opened = webbrowser.open_new_tab(url)
+        except (OSError, webbrowser.Error):
+            # Most browser launchers return False on failure, but on Linux a browser
+            # command that cannot start can raise from subprocess instead. In this thread,
+            # an exception would only print a traceback and hide the URL.
+            self._logger.debug("Opening a web browser failed.", exc_info=True)
+            opened = False
+        if not opened:
             self._logger.warning(
                 "Could not open a web browser. Open %s to view the serverless ADR report.", url
             )
