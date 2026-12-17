@@ -40,7 +40,7 @@ from wsgiref.types import StartResponse, WSGIApplication, WSGIEnvironment
 from django.conf import settings
 from django.core.wsgi import get_wsgi_application
 from django.http import HttpRequest, HttpResponse, HttpResponseBase
-from django.urls import clear_url_caches, path, re_path
+from django.urls import clear_url_caches, get_urlconf, path, re_path, set_urlconf
 from django.urls.resolvers import URLPattern
 from django.views.static import serve
 
@@ -100,18 +100,26 @@ def _server_settings(urlconf: ModuleType, allowed_hosts: list[str]) -> Iterator[
     """Install the preview URL configuration for the lifetime of the server.
 
     On exit, both settings get their previous values back. ``ROOT_URLCONF`` is deleted
-    again when it was not set before, as in the ADR serverless settings.
+    again when it was not set before, as in the ADR serverless settings. The calling
+    thread's URL configuration is restored too.
     """
     # Django's documentation advises against changing settings at runtime. The preview does
     # so because Django's WSGI handler reads ROOT_URLCONF on every request and get_host()
     # checks ALLOWED_HOSTS, while the ADR serverless settings define no URL configuration
-    # and allow no host. Two parts rely on behavior that Django does not document, so a
-    # Django upgrade could break them: URLResolver accepts a module object as ROOT_URLCONF,
-    # which the documentation describes as an import path, and clear_url_caches(), which the
-    # django.urls reference omits, drops the resolver cached for the previous value.
+    # and allow no host. Three parts rely on behavior that Django does not document:
+    # - URLResolver accepts a module object as ROOT_URLCONF, which the documentation
+    #   describes as an import path.
+    # - clear_url_caches() drops the resolver cached for the previous value.
+    # - Django's handler stores ROOT_URLCONF for the serving thread with set_urlconf() and
+    #   resets it only when a response closes. A request that Ctrl+C interrupts never
+    #   closes, so get_urlconf() and set_urlconf() restore the thread's value on exit.
+    # Django's override_settings() also calls clear_url_caches() and set_urlconf() when
+    # ROOT_URLCONF changes. pyproject.toml allows Django >=4.2.27,<6.0.0. A Django release
+    # that changed these functions could leave the preview routes in use after it stops.
     had_urlconf = hasattr(settings, "ROOT_URLCONF")
     original_urlconf = getattr(settings, "ROOT_URLCONF", None)
     original_allowed_hosts = settings.ALLOWED_HOSTS
+    original_thread_urlconf = get_urlconf()
     settings.ROOT_URLCONF = urlconf
     settings.ALLOWED_HOSTS = allowed_hosts
     clear_url_caches()
@@ -123,6 +131,7 @@ def _server_settings(urlconf: ModuleType, allowed_hosts: list[str]) -> Iterator[
         else:
             del settings.ROOT_URLCONF
         settings.ALLOWED_HOSTS = original_allowed_hosts
+        set_urlconf(original_thread_urlconf)
         clear_url_caches()
 
 
