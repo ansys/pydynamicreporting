@@ -172,12 +172,12 @@ class _InProcessServer:
     def _get(self, path: str) -> _Response:
         """Send one GET request to the application and collect the response."""
         assert self._application is not None
-        environ: dict[str, object] = {
+        environ = {
             "PATH_INFO": path,
             "HTTP_HOST": f"127.0.0.1:{self.server_port}",
         }
         setup_testing_defaults(environ)
-        started: list[tuple[str, list[tuple[str, str]]]] = []
+        started = []
 
         def write(data: bytes) -> None:
             raise AssertionError("The preview application should return its body.")
@@ -548,7 +548,7 @@ def test_preview_report_uses_the_default_address_and_opens_the_browser(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """By default the preview listens on 127.0.0.1:8000 and opens that URL in a browser."""
-    opened_urls: list[str] = []
+    opened_urls = []
     browser_opened = threading.Event()
 
     def open_new_tab(url: str) -> bool:
@@ -579,7 +579,7 @@ def test_preview_report_in_headless_mode_opens_no_browser(
     adr_serverless: ADR, preview_template: Template, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With ``open_browser=False`` the preview should serve without opening a browser."""
-    opened_urls: list[str] = []
+    opened_urls = []
 
     def open_new_tab(url: str) -> bool:
         opened_urls.append(url)
