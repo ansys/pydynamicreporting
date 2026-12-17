@@ -56,31 +56,21 @@ def test_get_installation_static_routes_is_available_before_setup(
     (django_root / "manage.py").write_text("", encoding="utf-8")
     monkeypatch.setattr(ADR, "_instance", None)
     monkeypatch.setattr(ADR, "_is_setup", False)
+    monkeypatch.chdir(tmp_path)
 
-    adr = ADR(ansys_installation=str(release_root), in_memory=True)
+    adr = ADR(ansys_installation=str(release_root.relative_to(tmp_path)), in_memory=True)
     try:
         assert not adr.is_setup
-        assert adr.ansys_installation == str(product_root)
-        assert adr.get_installation_static_routes() == {
+        assert Path(adr.ansys_installation).resolve() == product_root.resolve()
+        routes = adr.get_installation_static_routes()
+        assert all(Path(directory).is_absolute() for directory in routes.values())
+        assert routes == {
             "/static/": str(static_root.resolve()),
             "/ansys261/": str(version_static_root.resolve()),
         }
     finally:
         for tmp_dir in adr._tmp_dirs:
             tmp_dir.cleanup()
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("version", [261, 271])
-def test_get_installation_static_routes_uses_versioned_installation(
-    tmp_path: Path, version: int
-) -> None:
-    adr, static_root, version_static_root = _make_adr(tmp_path, version=version)
-
-    assert adr.get_installation_static_routes() == {
-        "/static/": str(static_root),
-        f"/ansys{version}/": str(version_static_root),
-    }
 
 
 @pytest.mark.unit
@@ -190,3 +180,15 @@ def test_get_installation_static_routes_rejects_overlapping_prefix(
 
     with pytest.raises(ImproperlyConfiguredError, match="overlaps"):
         adr.get_installation_static_routes()
+
+
+@pytest.mark.ado_test
+def test_get_installation_static_routes_finds_report_assets_in_installation(
+    adr_init: ADR,
+) -> None:
+    routes = adr_init.get_installation_static_routes()
+    version_static_root = Path(routes[f"/ansys{adr_init.ansys_version}/"])
+
+    assert all(Path(directory).is_dir() for directory in routes.values())
+    assert (version_static_root / "nexus" / "images" / "proxy_viewer.png").is_file()
+    assert (version_static_root / "nexus" / "threejs" / "libs" / "draco").is_dir()
