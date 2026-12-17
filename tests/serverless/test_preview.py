@@ -74,14 +74,14 @@ def test_preview_server_routes_report_and_configured_asset_directories(tmp_path)
     assert report_match.func == server._report_view
 
     static_match = resolver.resolve("/collected.assets/css/site.css")
-    assert static_match.func is preview_module.serve
+    assert static_match.func is preview_module._serve_asset
     assert static_match.kwargs == {
         "path": "css/site.css",
         "document_root": str(tmp_path / "static"),
     }
 
     media_match = resolver.resolve("/report-media/images/result.png")
-    assert media_match.func is preview_module.serve
+    assert media_match.func is preview_module._serve_asset
     assert media_match.kwargs == {
         "path": "images/result.png",
         "document_root": str(tmp_path / "media"),
@@ -91,7 +91,7 @@ def test_preview_server_routes_report_and_configured_asset_directories(tmp_path)
 @pytest.mark.unit
 def test_preview_server_renders_the_report_without_the_http_request(tmp_path, monkeypatch):
     """Each page request should render fresh HTML without passing the HTTP request on."""
-    request = object()
+    request = SimpleNamespace(get_host=lambda: "127.0.0.1")
     render_calls = []
     response_arguments = {}
 

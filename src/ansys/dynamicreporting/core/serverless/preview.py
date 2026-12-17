@@ -35,7 +35,7 @@ from wsgiref.simple_server import make_server
 
 from django.conf import settings
 from django.core.wsgi import get_wsgi_application
-from django.http import HttpRequest, HttpResponse
+from django.http import HttpRequest, HttpResponse, HttpResponseBase
 from django.urls import clear_url_caches, path, re_path
 from django.urls.resolvers import URLPattern
 from django.views.static import serve
@@ -51,6 +51,23 @@ if TYPE_CHECKING:
 # Page icon inside the collected static files. The product's own report page links the
 # same file, so "/static/" serves it as "/static/favicon/favicon.ico".
 _FAVICON_STATIC_PATH = "favicon/favicon.ico"
+
+
+def _validate_host(request: HttpRequest) -> None:
+    """Reject a request whose ``Host`` header is not in ``ALLOWED_HOSTS``.
+
+    Django checks ``ALLOWED_HOSTS`` only inside ``HttpRequest.get_host()``, and the ADR
+    settings install no middleware that calls it. Without this call, a web page whose
+    domain an attacker re-points at this machine (DNS rebinding) could read the report.
+    ``get_host()`` raises ``DisallowedHost``, which Django answers with HTTP 400.
+    """
+    request.get_host()
+
+
+def _serve_asset(request: HttpRequest, path: str, document_root: str) -> HttpResponseBase:
+    """Serve one collected static or media file to an allowed host."""
+    _validate_host(request)
+    return serve(request, path, document_root=document_root)
 
 
 @contextmanager
@@ -149,6 +166,7 @@ class _ReportPreviewServer:
 
     def _report_view(self, request: HttpRequest) -> HttpResponse:
         """Render the selected report again for each page request."""
+        _validate_host(request)
         # The report renders as a fragment without a doctype. Wrap it in the same document
         # shell as HTML export so browsers use standards mode; light mode matches the default
         # of ADR's export methods.
@@ -166,7 +184,7 @@ class _ReportPreviewServer:
         route = re.escape(url.lstrip("/"))
         return re_path(
             rf"^{route}(?P<path>.*)$",
-            serve,
+            _serve_asset,
             {"document_root": str(directory)},
         )
 
