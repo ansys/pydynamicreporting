@@ -32,7 +32,8 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 import webbrowser
-from wsgiref.simple_server import WSGIServer, make_server
+from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
+from wsgiref.types import WSGIEnvironment
 
 from django.conf import settings
 from django.core.wsgi import get_wsgi_application
@@ -52,6 +53,12 @@ if TYPE_CHECKING:
 # Page icon inside the collected static files. The product's own report page links the
 # same file, so "/static/" serves it as "/static/favicon/favicon.ico".
 _FAVICON_STATIC_PATH = "favicon/favicon.ico"
+
+# How long the preview waits for a client to send its request line and headers. The server
+# handles one connection at a time, and browsers open connections in advance that may never
+# carry a request. Without a limit, one such connection would hold up every other request
+# until the browser closed it.
+_REQUEST_TIMEOUT_SECONDS = 1.0
 
 
 def _validate_host(request: HttpRequest) -> None:
@@ -104,6 +111,33 @@ class _PreviewWSGIServer(WSGIServer):
     # port would not raise OSError. Elsewhere, SO_REUSEADDR only allows binding while an
     # earlier socket on the port waits in TIME_WAIT, so a quick restart still works.
     allow_reuse_address: bool = not platform.system().lower().startswith("win")
+
+
+class _PreviewRequestHandler(WSGIRequestHandler):
+    """Request handler that closes a connection whose request does not arrive in time."""
+
+    def setup(self) -> None:
+        """Limit the wait for the request line and headers."""
+        self.request.settimeout(_REQUEST_TIMEOUT_SECONDS)
+        super().setup()
+
+    def get_environ(self) -> WSGIEnvironment:
+        """Clear the request timeout before the application runs."""
+        # Building the environment needs the request line and headers, so they have
+        # arrived. Without a timeout, a large report or file can take as long as the client
+        # needs to receive it.
+        self.request.settimeout(None)
+        return super().get_environ()
+
+    def handle(self) -> None:
+        """Handle one request, or close the connection if none arrives in time."""
+        try:
+            super().handle()
+        except TimeoutError:
+            # The client sent no complete request in time, for example on a connection that
+            # a browser opened in advance. finish() closes the connection without a
+            # response, and the server moves on without printing a traceback.
+            pass
 
 
 class _ReportPreviewServer:
@@ -246,6 +280,7 @@ class _ReportPreviewServer:
                 self._port,
                 application,
                 server_class=_PreviewWSGIServer,
+                handler_class=_PreviewRequestHandler,
             ) as httpd:
                 url = f"http://{self._host}:{httpd.server_port}/"
                 self._logger.info(
