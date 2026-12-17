@@ -22,18 +22,19 @@
 
 """Local browser preview for one serverless ADR report."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 import logging
 from pathlib import Path
 import platform
 import re
+import sys
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 import webbrowser
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
-from wsgiref.types import WSGIEnvironment
+from wsgiref.types import StartResponse, WSGIApplication, WSGIEnvironment
 
 from django.conf import settings
 from django.core.wsgi import get_wsgi_application
@@ -104,13 +105,41 @@ def _server_settings(urlconf: ModuleType, allowed_hosts: list[str]) -> Iterator[
 
 
 class _PreviewWSGIServer(WSGIServer):
-    """Single-threaded WSGI server that fails on a busy port."""
+    """Single-threaded WSGI server that fails on a busy port and stops on Ctrl+C."""
 
     # On Windows, SO_REUSEADDR lets a second socket bind a port that another socket already
     # listens on ("Using SO_REUSEADDR and SO_EXCLUSIVEADDRUSE", Microsoft Learn), so a busy
     # port would not raise OSError. Elsewhere, SO_REUSEADDR only allows binding while an
     # earlier socket on the port waits in TIME_WAIT, so a quick restart still works.
     allow_reuse_address: bool = not platform.system().lower().startswith("win")
+    _interrupted: bool = False
+
+    def set_app(self, application: WSGIApplication) -> None:
+        """Install the application, recording a Ctrl+C that arrives during a request."""
+
+        def run_application(
+            environ: WSGIEnvironment, start_response: StartResponse
+        ) -> Iterable[bytes]:
+            try:
+                return application(environ, start_response)
+            except KeyboardInterrupt:
+                # wsgiref's handler catches every exception, KeyboardInterrupt included,
+                # prints a traceback, and keeps serving. Answer this request instead and
+                # let service_actions() stop the server after it.
+                self._interrupted = True
+                start_response(
+                    "503 Service Unavailable",
+                    [("Content-Type", "text/plain; charset=utf-8")],
+                    sys.exc_info(),
+                )
+                return [b"The report preview is stopping."]
+
+        super().set_app(run_application)
+
+    def service_actions(self) -> None:
+        """Stop ``serve_forever()`` after a request that Ctrl+C interrupted."""
+        if self._interrupted:
+            raise KeyboardInterrupt
 
 
 class _PreviewRequestHandler(WSGIRequestHandler):
