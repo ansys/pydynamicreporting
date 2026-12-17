@@ -62,10 +62,12 @@ _FAVICON_STATIC_PATH = "favicon/favicon.ico"
 _IPV4_WILDCARD_ADDRESS = "0.0.0.0"
 _IPV4_LOOPBACK_ADDRESS = "127.0.0.1"
 
-# How long the preview waits for a client to send its request line and headers. The server
-# handles one connection at a time, and browsers open connections in advance that may never
-# carry a request. Without a limit, one such connection would hold up every other request
-# until the browser closed it.
+# How long each read of a request line or header waits for data. The server handles one
+# connection at a time, and browsers open connections in advance that may never carry a
+# request. Without a limit, one such connection would hold up every other request until the
+# browser closed it. The limit applies to each read, not to the whole request, so a client
+# that keeps sending a few bytes at a time can still hold the server. The preview is a
+# development server without that hardening, as its guide states.
 _REQUEST_TIMEOUT_SECONDS = 1.0
 
 
@@ -187,10 +189,10 @@ class _PreviewWSGIServer(WSGIServer):
 
 
 class _PreviewRequestHandler(WSGIRequestHandler):
-    """Request handler that closes a connection whose request does not arrive in time."""
+    """Request handler that closes a connection when reading its request stalls."""
 
     def setup(self) -> None:
-        """Limit the wait for the request line and headers."""
+        """Limit how long each read of the request line and headers waits for data."""
         self.request.settimeout(_REQUEST_TIMEOUT_SECONDS)
         super().setup()
 
@@ -203,13 +205,13 @@ class _PreviewRequestHandler(WSGIRequestHandler):
         return super().get_environ()
 
     def handle(self) -> None:
-        """Handle one request, or close the connection if none arrives in time."""
+        """Handle one request, or close the connection if reading the request stalls."""
         try:
             super().handle()
         except TimeoutError:
-            # The client sent no complete request in time, for example on a connection that
-            # a browser opened in advance. finish() closes the connection without a
-            # response, and the server moves on without printing a traceback.
+            # A read of the request line or a header got no data in time, for example on a
+            # connection that a browser opened in advance. finish() closes the connection
+            # without a response, and the server moves on without printing a traceback.
             pass
 
 
