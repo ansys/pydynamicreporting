@@ -282,7 +282,16 @@ class _ReportPreviewServer:
 
     @staticmethod
     def _asset_route(url: str, directory: Path) -> URLPattern:
-        """Create a development-only route for one collected asset directory."""
+        r"""Create a development-only route for one collected asset directory.
+
+        The URL prefix becomes an escaped regular expression whose ``path`` group holds the
+        file path. For example, ``"/collected.assets/"`` becomes
+        ``^collected\.assets/(?P<path>.*)$``, and the request ``/collected.assets/css/site.css``
+        serves ``css/site.css`` from ``directory``.
+
+        Django's ``django.conf.urls.static.static()`` builds the same route, but it returns no
+        route when ``DEBUG`` is ``False``, which is the default of the ADR settings.
+        """
         route = re.escape(url.lstrip("/"))
         return re_path(
             rf"^{route}(?P<path>.*)$",
