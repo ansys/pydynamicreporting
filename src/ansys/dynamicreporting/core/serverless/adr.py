@@ -1175,10 +1175,11 @@ class ADR:
             )
         # Each rule has its own message because the exception text is the only
         # diagnostic. The character and segment rules reject prefixes that do not
-        # reach the host as written: browsers remove tabs and newlines,
-        # percent-encode other whitespace and non-printable characters, and resolve
-        # "." and ".." segments, including their "%2e" forms, and Django's static
-        # URL joining drops empty segments.
+        # reach this host as written: browsers remove tabs and newlines,
+        # percent-encode other whitespace and non-printable characters, resolve
+        # "." and ".." segments, including their "%2e" forms, and read a leading
+        # "//" as the start of another host's URL. Django's static URL joining
+        # also drops empty segments inside the prefix.
         prefix_rules = (
             ("start with '/'", static_url.startswith("/")),
             ("end with '/'", static_url.endswith("/")),
