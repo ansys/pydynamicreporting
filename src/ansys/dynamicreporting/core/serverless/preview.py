@@ -210,8 +210,8 @@ class _PreviewRequestHandler(WSGIRequestHandler):
             super().handle()
         except TimeoutError:
             # A read of the request line or a header got no data in time, for example on a
-            # connection that a browser opened in advance. finish() closes the connection
-            # without a response, and the server moves on without printing a traceback.
+            # connection that a browser opened in advance. The server then closes the
+            # connection without a response and moves on without printing a traceback.
             pass
 
 
