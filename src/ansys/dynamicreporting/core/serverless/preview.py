@@ -29,6 +29,7 @@ from pathlib import Path
 import platform
 import re
 import sys
+import threading
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -300,6 +301,13 @@ class _ReportPreviewServer:
         ]
         return urlconf
 
+    def _open_browser(self, url: str) -> None:
+        """Open the report preview in a new browser tab, or log its URL if none opens."""
+        if not webbrowser.open_new_tab(url):
+            self._logger.warning(
+                "Could not open a web browser. Open %s to view the serverless ADR report.", url
+            )
+
     def serve_forever(self, *, open_browser: bool) -> None:
         """Run the report preview until interrupted."""
         urlconf = self._build_urlconf()
@@ -334,7 +342,11 @@ class _ReportPreviewServer:
                     listening,
                 )
                 if open_browser:
-                    webbrowser.open_new_tab(url)
+                    # On Linux without a display, webbrowser picks a console browser and
+                    # waits until the user closes it. That browser loads the report from
+                    # this server, so open it from another thread while the server runs. A
+                    # daemon thread does not keep Python running after the preview stops.
+                    threading.Thread(target=self._open_browser, args=(url,), daemon=True).start()
                 try:
                     # Keep report renders serialized because the bundled template engine
                     # maintains process-wide render context.
