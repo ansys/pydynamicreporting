@@ -314,4 +314,7 @@ def test_preview_report_chains_report_lookup_failure(tmp_path, monkeypatch):
     with pytest.raises(ADRException, match="Report preview setup failed") as exc_info:
         adr.preview_report(name="Missing Report")
 
-    assert exc_info.value.__cause__ is lookup_error
+    # The ADR error no longer chains the lookup error; the debug log keeps its trace.
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__suppress_context__ is True
+    assert adr._logger.debug.call_args.kwargs == {"exc_info": True}

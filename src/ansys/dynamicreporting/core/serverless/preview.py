@@ -406,7 +406,10 @@ def _preview_report(
     try:
         Template.get(**kwargs)
     except Exception as e:
-        raise ADRException(f"Report preview setup failed: {e}") from e
+        # The lookup can fail inside Django, for example on a database error. Keep that
+        # exception out of the error callers receive and record its trace for debugging.
+        adr._logger.debug("Report preview setup failed for %s.", kwargs, exc_info=True)
+        raise ADRException(f"Report preview setup failed: {e}") from None
 
     def render_report() -> str:
         # ADR.render_report() looks the report up again on every call, so a page refresh
