@@ -1626,6 +1626,8 @@ class ADR:
             If a configured static or media directory no longer exists.
         OSError
             If the preview server cannot bind to the requested host and port.
+        RuntimeError
+            If no ADR instance exists or :meth:`setup` has not been completed.
 
         Notes
         -----
@@ -1634,6 +1636,12 @@ class ADR:
 
         Examples
         --------
+        >>> from ansys.dynamicreporting.core.serverless import ADR
+        >>> adr = ADR(
+        ...     ansys_installation=r"C:\\Program Files\\ANSYS Inc\\v261",
+        ...     db_directory=r"C:\\DBs\\docex",
+        ...     static_directory=r"C:\\ADR\\Static",
+        ... )
         >>> adr.setup(collect_static=True)
         >>> adr.preview_report(name="Serverless Simulation Report")
         """

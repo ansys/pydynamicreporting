@@ -71,7 +71,7 @@ local port if needed:
 .. code-block:: python
 
     adr.preview_report(
-        guid=report.guid,
+        name="My Simulation Report",
         host="127.0.0.1",
         port=8123,
         open_browser=False,
