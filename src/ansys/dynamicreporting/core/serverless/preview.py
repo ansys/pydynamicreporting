@@ -70,6 +70,15 @@ def _serve_asset(request: HttpRequest, path: str, document_root: str) -> HttpRes
     return serve(request, path, document_root=document_root)
 
 
+def _prefixes_overlap(first: str, second: str) -> bool:
+    """Return whether one URL prefix contains the other.
+
+    For example, ``"/assets/"`` and ``"/assets/media/"`` overlap, because a request
+    for ``/assets/media/a.png`` would match both routes.
+    """
+    return first.startswith(second) or second.startswith(first)
+
+
 @contextmanager
 def _server_settings(urlconf: ModuleType, allowed_hosts: list[str]) -> Iterator[None]:
     """Install the preview URL configuration for the lifetime of the server."""
@@ -94,6 +103,8 @@ class _ReportPreviewServer:
     _media_directory: Path
     _static_url: str
     _media_url: str
+    _ansys_url: str
+    _ansys_directory: Path
     _host: str
     _port: int
     _logger: logging.Logger
@@ -106,6 +117,7 @@ class _ReportPreviewServer:
         media_directory: Path,
         static_url: str,
         media_url: str,
+        ansys_version: int,
         host: str,
         port: int,
         logger: logging.Logger,
@@ -117,12 +129,21 @@ class _ReportPreviewServer:
         self._media_directory = self._require_directory(media_directory, option="media_directory")
         self._static_url = self._validate_asset_url(static_url, option="static_url")
         self._media_url = self._validate_asset_url(media_url, option="media_url")
-        if self._static_url.startswith(self._media_url) or self._media_url.startswith(
-            self._static_url
-        ):
+        # ADR's 3D viewer requests some collected files from the site root instead of from
+        # static_url. For version 261 it requests "/ansys261/nexus/images/back.png", which
+        # the collected "ansys261" folder of static_directory provides.
+        self._ansys_url = f"/ansys{ansys_version}/"
+        self._ansys_directory = self._static_directory / f"ansys{ansys_version}"
+        if _prefixes_overlap(self._static_url, self._media_url):
             raise ImproperlyConfiguredError(
                 "The 'static_url' and 'media_url' options must use non-overlapping URL prefixes."
             )
+        for option, url in (("static_url", self._static_url), ("media_url", self._media_url)):
+            if _prefixes_overlap(url, self._ansys_url):
+                raise ImproperlyConfiguredError(
+                    f"The '{option}' option and the '{self._ansys_url}' URL of the ADR "
+                    "3D viewer must use non-overlapping URL prefixes."
+                )
         if not isinstance(host, str) or not host:
             raise ImproperlyConfiguredError("The 'host' option must be a non-empty string.")
         if (
@@ -195,6 +216,7 @@ class _ReportPreviewServer:
             path("", self._report_view),
             self._asset_route(self._static_url, self._static_directory),
             self._asset_route(self._media_url, self._media_directory),
+            self._asset_route(self._ansys_url, self._ansys_directory),
         ]
         return urlconf
 
@@ -276,6 +298,7 @@ def _preview_report(
         media_directory=adr._media_directory,
         static_url=adr._static_url,
         media_url=adr._media_url,
+        ansys_version=adr.ansys_version,
         host=host,
         port=port,
         logger=adr._logger,

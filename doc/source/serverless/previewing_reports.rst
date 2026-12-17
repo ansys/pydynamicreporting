@@ -2,12 +2,16 @@ Previewing Reports Locally
 ==========================
 
 Use :meth:`ADR.preview_report() <ansys.dynamicreporting.core.serverless.adr.ADR.preview_report>`
-to open one serverless ADR report in a browser. The local preview provides three
+to open one serverless ADR report in a browser. The local preview provides four
 routes:
 
 - ``/`` renders the selected report.
 - The configured ``static_url`` serves files from ``static_directory``.
 - The configured ``media_url`` serves files from ``media_directory``.
+- ``/ansys<version>/``, for example ``/ansys261/``, serves the collected
+  ``ansys<version>`` folder of ``static_directory``. The 3D viewer requests
+  some of its files, such as toolbar images, from this URL instead of from
+  ``static_url``.
 
 The report is rendered again on each page request, so refreshing the browser
 shows changes saved to the ADR database while the preview is running.

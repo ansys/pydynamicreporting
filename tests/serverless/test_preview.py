@@ -53,6 +53,7 @@ def _make_preview_server(
         media_directory=media_directory,
         static_url=static_url,
         media_url=media_url,
+        ansys_version=261,
         host="127.0.0.1",
         port=port,
         logger=Mock(),
@@ -209,6 +210,7 @@ def _bare_adr(tmp_path: Path) -> ADR:
     adr._media_directory = media_directory
     adr._static_url = "/static/"
     adr._media_url = "/media/"
+    adr._ansys_version = 261
     adr._logger = Mock()
     adr._request = None
     return adr
