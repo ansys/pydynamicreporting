@@ -24,6 +24,7 @@
 
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from http import HTTPStatus
 import logging
 from pathlib import Path
 import re
@@ -171,14 +172,26 @@ class _PreviewWSGIServer(WSGIServer):
             except KeyboardInterrupt:
                 # wsgiref's handler catches every exception, KeyboardInterrupt included,
                 # prints a traceback, and keeps serving. Answer this request instead and
-                # let service_actions() stop the server after it.
+                # let service_actions() stop the server after it. Answer with a Django
+                # response so that the request ends like every other one: the server
+                # closes the response after sending it, closing it sends Django's
+                # request_finished signal, and on that signal Django resets the URL
+                # configuration its handler set on this thread. A plain list would leave
+                # the preview's URL configuration, and through it the stopped server, on
+                # the calling thread. Django does not document this reset; if a release
+                # dropped it, only that leftover would return.
                 self._interrupted = True
+                response = HttpResponse(
+                    "The report preview is stopping.",
+                    content_type="text/plain; charset=utf-8",
+                    status=HTTPStatus.SERVICE_UNAVAILABLE,
+                )
                 start_response(
-                    "503 Service Unavailable",
-                    [("Content-Type", "text/plain; charset=utf-8")],
+                    f"{response.status_code} {response.reason_phrase}",
+                    list(response.items()),
                     sys.exc_info(),
                 )
-                return [b"The report preview is stopping."]
+                return response
 
         super().set_app(run_application)
 
