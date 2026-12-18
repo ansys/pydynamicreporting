@@ -150,14 +150,19 @@ class _PreviewWSGIServer(WSGIServer):
             # Without SO_EXCLUSIVEADDRUSE, Windows lets a socket on the wildcard address and
             # one on a specific address share a port. For example, a preview on 0.0.0.0:8000
             # could start while another server listens on 127.0.0.1:8000, and that server
-            # would keep receiving the local requests. With the option, a bind fails with
-            # OSError when the preview and another socket would share the port on the same
-            # address, or on the wildcard address and a specific address, whichever binds
-            # first. The exception is a preview on a specific address, such as 127.0.0.1,
+            # would keep receiving the local requests. With the option, when the preview and
+            # another IPv4 socket would share the port on the same address, or on the
+            # wildcard address and a specific address, whichever binds second fails with
+            # OSError. The exception is a preview on a specific address, such as 127.0.0.1,
             # with another program's socket on 0.0.0.0 that does not set the option: they
             # share the port in either order, and that program receives the requests sent to
             # the machine's other addresses ("Using SO_REUSEADDR and SO_EXCLUSIVEADDRUSE",
-            # Microsoft Learn).
+            # Microsoft Learn). The preview listens on IPv4 only, so another program's IPv6
+            # socket on the port binds in either order when it is IPv6-only, or dual-stack
+            # without the option, as `python -m http.server` creates. That program receives
+            # the requests sent to ::1, including localhost requests that resolve there, and
+            # a dual-stack socket also receives IPv4 requests to addresses that the preview
+            # does not listen on.
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
 
