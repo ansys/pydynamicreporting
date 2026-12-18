@@ -377,9 +377,11 @@ class _ReportPreviewServer:
             opened = webbrowser.open_new_tab(url)
         except (OSError, webbrowser.Error):
             # Most browser launchers return False on failure, but on Linux a browser
-            # command that cannot start can raise from subprocess instead. After the URL is
-            # logged, the error still reaches the thread's exception hook, which prints it
-            # even when ADR logging is not configured, as by default.
+            # command that cannot start can raise from subprocess instead. Log the trace for
+            # debugging and the URL, then re-raise so that the thread's exception hook
+            # prints the error on standard error even when ADR logging is not configured,
+            # as by default.
+            self._logger.debug("Opening a web browser failed.", exc_info=True)
             self._logger.warning(message, url)
             raise
         if not opened:
