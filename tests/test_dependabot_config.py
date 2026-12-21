@@ -59,4 +59,6 @@ def test_uv_required_version_allows_patch_updates():
     assert "0.13.15" in spec
     # ansys/actions installs the newest uv patch release, so patch updates must pass.
     assert "0.13.99" in spec, f"{required_version!r} must allow uv patch updates"
-    assert "0.14.0" not in spec
+    assert "0.14.0" in spec
+    assert "0.14.99" in spec, f"{required_version!r} must allow uv patch updates"
+    assert "0.15.0" not in spec
