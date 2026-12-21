@@ -59,8 +59,9 @@ _FAVICON_STATIC_PATH = "favicon/favicon.ico"
 
 # A server bound to the IPv4 wildcard address listens on every interface, but a browser
 # cannot open that address on Windows: connect() fails with WSAEADDRNOTAVAIL. The preview
-# opens and logs the loopback address instead.
-_IPV4_WILDCARD_ADDRESS = "0.0.0.0"
+# opens and logs the loopback address instead. Bandit reports the literal as a hardcoded
+# bind address (B104), but it is only compared with the host that the caller chose.
+_IPV4_WILDCARD_ADDRESS = "0.0.0.0"  # nosec B104
 _IPV4_LOOPBACK_ADDRESS = "127.0.0.1"
 
 # How long each read of a request line or header waits for data. The server handles one
