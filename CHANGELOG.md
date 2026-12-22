@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Allow NumPy 2 on Python 3.11 and 3.12. The ADR 26.1 serverless
+  profile in `constraints/v261.txt` still requires NumPy 1.x.
 - Document ADR's return to multiple releases per year while retaining the
   annual product-line compatibility policy.
 - Exclude development marker tags (`v*.dev*`) from the CI-CD and
