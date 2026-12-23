@@ -41,7 +41,6 @@ Write a document. This one holds a report with one section, and two items:
 
    {
      "schema_version": "1.0.0",
-     "application": "thermal_solver",
      "templates": [
        {
          "id": "Template_0",
@@ -58,19 +57,21 @@ Write a document. This one holds a report with one section, and two items:
          "report_type": "Layout:panel",
          "parent": "Template_0",
          "children": [],
-         "item_filter": "A|s_app|cont|thermal_solver;"
+         "item_filter": "A|i_src|cont|thermal_solver;"
        }
      ],
      "items": [
        {
          "type": "string",
          "name": "Summary",
+         "source": "thermal_solver",
          "tags": "section=intro",
          "content": "Simulation completed successfully."
        },
        {
          "type": "image",
          "name": "Contour",
+         "source": "thermal_solver",
          "content": "contour.png"
        }
      ]
@@ -122,8 +123,6 @@ Key                 Description
 ==================  ===========================================================
 ``schema_version``  Required. Format version, ``"1.0.0"`` for this release. See
                     `Versioning`_.
-``application``     Optional. Name of the program that produced the items. Up
-                    to 40 characters. Only the item import uses it.
 ``templates``       The report templates. Required by the template import. See
                     `Templates`_.
 ``items``           The items to create. Required by the item import. See
@@ -135,9 +134,8 @@ can hold a report and its items. A section can be an empty list. The import
 then creates nothing and logs a warning. Other top-level keys are ignored, and
 a warning is logged.
 
-If you set ``application``, all items from the document go into a new session
-with that application name. You can then find them in a report with a filter
-such as ``A|s_app|cont|thermal_solver;``.
+To find the imported items in a report, set the same ``source`` on each item
+and use a filter such as ``A|i_src|cont|thermal_solver;``.
 
 Templates
 ---------
@@ -412,9 +410,9 @@ For items, service mode and serverless mode check a few things differently:
   this.
 - In serverless mode, a table's ``content`` can be a plain list of rows. Service
   mode needs ``{"array": ...}``, so use that form to work in both modes.
-- The service limits ``application`` to 40 characters, ``name`` to 255, and
-  ``source`` to 80. Serverless mode enforces these limits only when it uses a
-  PostgreSQL database.
+- The service limits ``name`` to 255 characters and ``source`` to 80.
+  Serverless mode enforces these limits only when it uses a PostgreSQL
+  database.
 
 Migrating from the deprecated template methods
 ----------------------------------------------

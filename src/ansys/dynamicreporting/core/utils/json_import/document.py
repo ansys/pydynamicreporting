@@ -23,9 +23,8 @@
 """Reading and writing JSON import documents.
 
 The template and item imports share one document format. Its top level holds
-``schema_version`` and the optional ``application``, ``templates`` and
-``items`` sections. Each import reads its own section and ignores the others,
-so one document can hold both.
+``schema_version`` and the ``templates`` and ``items`` sections. Each import
+reads its own section and ignores the other, so one document can hold both.
 """
 
 import json
@@ -42,7 +41,7 @@ SCHEMA_VERSION = "1.0.0"
 _SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 """``MAJOR.MINOR.PATCH`` without leading zeros, pre-release or build parts."""
 
-DOCUMENT_KEYS = ("schema_version", "application", "templates", "items")
+DOCUMENT_KEYS = ("schema_version", "templates", "items")
 """Keys allowed at the top of a document."""
 
 

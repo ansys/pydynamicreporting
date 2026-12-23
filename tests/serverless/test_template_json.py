@@ -43,7 +43,6 @@ from ansys.dynamicreporting.core.serverless import (
     BasicLayout,
     Item,
     PanelLayout,
-    Session,
     Template,
     TOCLayout,
 )
@@ -153,17 +152,15 @@ def _create_tree(adr, root_name):
     return adr.get_report(guid=root.guid), panel
 
 
-def _items(application):
+def _items(token):
     return [
-        {"type": "string", "name": f"note-{application}", "content": "Done."},
-        {"type": "html", "name": f"summary-{application}", "content": "<p>Done.</p>"},
+        {"type": "string", "name": f"note-{token}", "content": "Done."},
+        {"type": "html", "name": f"summary-{token}", "content": "<p>Done.</p>"},
     ]
 
 
-def _remove_items(application):
-    for session in Session.filter(application=application):
-        Item.filter(session=session).delete()
-        session.delete()
+def _remove_items(token):
+    Item.filter(name__endswith=token).delete()
 
 
 def _is_writable(path):
@@ -269,12 +266,11 @@ def test_import_of_an_empty_templates_list_creates_nothing(adr_serverless, caplo
 
 @pytest.mark.ado_test
 def test_import_requires_the_templates_section(adr_serverless):
-    application = _unique("json-import-items-only")
+    token = _unique("json-import-items-only")
     items_before = adr_serverless.get_item_count()
     document = {
         "schema_version": "1.0.0",
-        "application": application,
-        "items": _items(application),
+        "items": _items(token),
     }
 
     with pytest.raises(JSONImportError, match="'templates' is required"):
@@ -286,10 +282,9 @@ def test_import_requires_the_templates_section(adr_serverless):
 @pytest.mark.ado_test
 def test_each_import_reads_only_its_own_section(adr_serverless):
     root_name = _unique("json-import-combined")
-    application = _unique("json-import-combined")
+    token = _unique("json-import-combined")
     document = _document(root_name)
-    document["application"] = application
-    document["items"] = _items(application)
+    document["items"] = _items(token)
     reports_before = adr_serverless.get_report_count()
     items_before = adr_serverless.get_item_count()
     try:
@@ -299,13 +294,12 @@ def test_each_import_reads_only_its_own_section(adr_serverless):
 
         assert adr_serverless.import_items_from_json(document) == 2
         assert adr_serverless.get_report_count() == reports_before + 1
-        session = Session.get(application=application)
-        assert sorted(item.name for item in Item.filter(session=session)) == [
-            f"note-{application}",
-            f"summary-{application}",
+        assert sorted(item.name for item in Item.filter(name__endswith=token)) == [
+            f"note-{token}",
+            f"summary-{token}",
         ]
     finally:
-        _remove_items(application)
+        _remove_items(token)
 
 
 @pytest.mark.ado_test

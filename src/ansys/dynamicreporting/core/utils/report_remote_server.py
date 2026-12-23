@@ -1734,15 +1734,11 @@ class Server:
 
         # Fall back to the package logger, so warnings are never silently dropped.
         logger = logger or logging.getLogger("ansys.dynamicreporting.core")
-        application, raw_items, base_dir = load_item_document(document, logger)
+        raw_items, base_dir = load_item_document(document, logger)
         if not raw_items:
             return 0
         in_progress = []
         try:
-            if application is None:
-                session = self.get_default_session()
-            else:
-                session = self.create_session(application=application)
 
             def build(item_type, fields, attrs):
                 rest_item = self.create_item()
@@ -1752,7 +1748,6 @@ class Server:
                 rest_item.source = fields["source"]
                 rest_item.sequence = fields.get("sequence", 0)
                 rest_item.set_tags(fields.get("tags", ""))
-                rest_item.session = session.guid
                 payload = fields["content"]
                 if isinstance(payload, dict):
                     # Copy, so the setter doesn't change the caller's document.
@@ -1776,17 +1771,15 @@ class Server:
                 base_dir=base_dir,
                 logger=logger,
             )
-            # A new session goes first, so the items can point to it.
-            to_push = items if application is None else [session, *items]
             try:
-                status = self.put_objects(to_push)
+                status = self.put_objects(items)
             except Exception:
-                self._remove_imported(to_push, logger)
+                self._remove_imported(items, logger)
                 raise
             if status != requests.codes.ok:
                 # Read before the cleanup, which can overwrite _last_error.
                 error = self._last_error
-                self._remove_imported(to_push, logger)
+                self._remove_imported(items, logger)
                 raise JSONImportError(
                     extra_detail=f"the server rejected the import (HTTP {status}): {error}"
                 )
@@ -1804,8 +1797,8 @@ class Server:
     def _remove_imported(self, objects: list, logger: logging.Logger) -> None:
         """Best-effort removal of a failed JSON import. Logs a warning for each failure.
 
-        Objects are removed in reverse push order, so items go before the session
-        they point to.
+        Objects are removed in reverse push order, so child templates go before
+        their parents.
         """
         for obj in reversed(objects):
             # One object at a time: del_objects reports only the last failure of a batch.

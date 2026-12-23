@@ -189,7 +189,7 @@ def test_load_of_an_empty_list_returns_an_empty_mapping_with_a_warning(caplog):
 
 @pytest.mark.unit
 def test_load_ignores_the_items_section():
-    document = _document(*TREE, items=["not an item"], application="solver")
+    document = _document(*TREE, items=["not an item"])
 
     assert len(load_template_document(document, LOGGER)) == 4
 
@@ -334,7 +334,6 @@ def test_import_ignores_items_and_the_item_import_ignores_templates(rest_server,
     document = _document(
         *TREE,
         items=[{"type": "string", "name": "Summary", "content": "Done."}],
-        application="solver",
     )
 
     with caplog.at_level(logging.WARNING, logger=PACKAGE_LOGGER):

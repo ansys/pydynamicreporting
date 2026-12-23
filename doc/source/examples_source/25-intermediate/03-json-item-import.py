@@ -54,8 +54,7 @@ The same document works in serverless mode with
 ###############################################################################
 # Build the document
 # ------------------
-# ``application`` names the program that produced the data. All items from
-# this document go into one session with that name.
+# Each item has a type, a name, and its content.
 
 import json
 from pathlib import Path
@@ -64,7 +63,6 @@ import ansys.dynamicreporting.core as adr
 
 document = {
     "schema_version": "1.0.0",
-    "application": "thermal_solver",
     "items": [
         {
             "type": "string",

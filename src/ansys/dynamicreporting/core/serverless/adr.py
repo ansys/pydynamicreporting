@@ -1529,18 +1529,14 @@ class ADR:
         from ..utils.json_import import build_items, load_item_document
 
         self.ensure_setup()
-        application, raw_items, base_dir = load_item_document(document, self._logger)
+        raw_items, base_dir = load_item_document(document, self._logger)
         if not raw_items:
             return 0
         try:
-            if application is None:
-                session = self._session
-            else:
-                session = Session(application=application)
 
             def build(item_type, fields, attrs):
                 item_cls = Item._type_registry[item_type]
-                obj = item_cls(session=session, dataset=self._dataset, **fields)
+                obj = item_cls(session=self._session, dataset=self._dataset, **fields)
                 for key, value in attrs.items():
                     setattr(obj, key, value)
                 return obj
@@ -1558,17 +1554,13 @@ class ADR:
                 base_dir=base_dir,
                 logger=self._logger,
             )
-            # A new session goes first, so the items can point to it.
-            to_save = objs if application is None else [session, *objs]
             try:
-                ADR.create_objects(to_save)
+                ADR.create_objects(objs)
             except Exception:
                 try:
                     # Finds only the items that were saved. Each item's delete()
                     # also removes its media file.
                     Item.filter(guid__in=[obj.guid for obj in objs]).delete()
-                    if application is not None and session.saved:
-                        session.delete()
                 except Exception as cleanup_exc:
                     # Never let a cleanup error hide the error that caused the cleanup.
                     self._logger.warning(

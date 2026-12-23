@@ -51,7 +51,7 @@ JSON_TYPES = {"name": str, "source": str, "sequence": int, "tags": str}
 
 def load_item_document(
     document: str | os.PathLike | dict, logger: logging.Logger
-) -> tuple[str | None, list, Path | None]:
+) -> tuple[list, Path | None]:
     """Read an import document and return the parts the item import needs.
 
     Parameters
@@ -64,8 +64,7 @@ def load_item_document(
     Returns
     -------
     tuple
-        ``(application, items, base_dir)``. ``application`` is ``None`` when the
-        document doesn't set it. ``base_dir`` is the folder that holds the JSON
+        ``(items, base_dir)``. ``base_dir`` is the folder that holds the JSON
         file, or ``None`` for a dict.
 
     Raises
@@ -76,13 +75,7 @@ def load_item_document(
         If the file isn't valid JSON, or the top level of the document is invalid.
     """
     raw, base_dir = read_document(document, logger)
-    application = raw.get("application")
-    if application is not None and not isinstance(application, str):
-        raise JSONImportError(
-            extra_detail=f"'application' must be a string, got {type(application).__name__}"
-        )
-    items = get_section(raw, "items", logger)
-    return application, items, base_dir
+    return get_section(raw, "items", logger), base_dir
 
 
 def _parse_item(

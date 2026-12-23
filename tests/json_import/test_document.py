@@ -99,7 +99,7 @@ def test_schema_versions_outside_the_supported_form_are_rejected(version, messag
 @pytest.mark.unit
 def test_a_file_that_is_not_utf8_raises_json_import_error(tmp_path):
     path = tmp_path / "report.json"
-    path.write_bytes(b'{"schema_version": "1.0.0", "application": "\xff"}')
+    path.write_bytes(b'{"schema_version": "1.0.0", "templates": "\xff"}')
 
     with pytest.raises(JSONImportError, match="not valid JSON"):
         read_document(path, LOGGER)
@@ -115,7 +115,6 @@ def test_a_folder_instead_of_a_file_raises_invalid_path(tmp_path):
 def test_every_documented_top_level_key_is_read_without_a_warning(caplog):
     document = {
         "schema_version": SCHEMA_VERSION,
-        "application": "solver",
         "templates": [],
         "items": [],
     }
