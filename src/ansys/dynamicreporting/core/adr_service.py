@@ -1051,8 +1051,8 @@ class Service:
         The document is the one :meth:`import_items_from_json` reads. Its
         ``templates`` section lists the templates; each names itself with
         ``guid`` and points to its ``parent`` and ``children`` by ``guid``. The
-        imported templates get new GUIDs. The
-        document must describe a single report tree. Items in the same document
+        imported templates get new GUIDs. The document must describe a single
+        report tree. Items in the same document
         are ignored; import them with :meth:`import_items_from_json`.
 
         The imported report keeps its name, even if the service already has a
