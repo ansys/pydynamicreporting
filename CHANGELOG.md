@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Beta: `export_templates_to_dict()` and `export_templates_to_json()` on service-mode `Report`
   and serverless root `Template` objects, and on `Service` (by report name), serverless `ADR`
   (by template fields such as `name`), and the low-level `Server` (by report GUID). The result
-  is the JSON document that `import_templates_from_json()` reads.
+  is the JSON document that `import_templates_from_json()` reads. Templates are identified by
+  their GUID, and get new GUIDs when imported. Box layouts keep the positions of their children.
 
 ### Changed
 

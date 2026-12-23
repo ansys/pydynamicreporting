@@ -1394,7 +1394,7 @@ class Server:
         # Imported here so that importing the package doesn't load the import code.
         from .json_import import build_template_document
 
-        return build_template_document(self._get_templates_as_dict(report_guid))
+        return build_template_document(*self._collect_templates(report_guid))
 
     def export_templates_to_json(self, report_guid: str, filename: str | os.PathLike) -> None:
         """Export a report's template tree to a JSON import document file.
@@ -1439,11 +1439,16 @@ class Server:
 
     def _get_templates_as_dict(self, root_guid):
         """Build the template tree rooted at ``root_guid``, keyed by ``Template_N``."""
+        templates_data, _ = self._collect_templates(root_guid)
+        return templates_data
+
+    def _collect_templates(self, root_guid: str) -> tuple[dict[str, dict], dict[str, int]]:
+        """Return the ``Template_N`` tree under ``root_guid``, and the ``N`` of each GUID."""
         templates_data = {}
         templates = self.get_objects(objtype=report_objects.TemplateREST)
         template_guid_id_map = {root_guid: 0}
         self._build_template_data(root_guid, templates_data, templates, template_guid_id_map)
-        return templates_data
+        return templates_data, template_guid_id_map
 
     def store_json(self, root_guid, filename):
         """
@@ -1687,6 +1692,11 @@ class Server:
             )
             child_templates.append(child_template)
 
+        new_guids = {
+            child_id_str: str(child_template.guid)
+            for child_id_str, child_template in zip(children_id_strs, child_templates)
+        }
+        common_utils.remap_child_boxes(parent_template, new_guids)
         built.extend(child_templates)
 
         for child_id_str, child_template in zip(children_id_strs, child_templates):

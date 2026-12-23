@@ -566,6 +566,33 @@ def populate_template(
     return template
 
 
+def remap_child_boxes(template: "Template | TemplateREST", new_guids: dict[str, str]) -> bool:
+    """Point a box layout's child positions at the imported children.
+
+    A box layout stores the position of each child in ``params["boxes"]`` under the
+    child's GUID. An import gives every template a new GUID, so the keys must follow.
+
+    Parameters
+    ----------
+    template : Template or TemplateREST
+        The imported parent template.
+    new_guids : dict
+        Each child's GUID in the imported file mapped to its new GUID.
+
+    Returns
+    -------
+    bool
+        Whether ``template`` changed.
+    """
+    params = template.get_params()
+    boxes = params.get("boxes")
+    if not isinstance(boxes, dict) or new_guids.keys().isdisjoint(boxes):
+        return False
+    params["boxes"] = {new_guids.get(guid, guid): box for guid, box in boxes.items()}
+    template.set_params(params)
+    return True
+
+
 PROPERTIES_EXEMPT = {
     "link_text",
     "userdef_name",

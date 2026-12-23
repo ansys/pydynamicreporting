@@ -73,6 +73,7 @@ from ..compatibility import get_compatibility_warning_for_install_version
 from ..common_utils import (
     PDFPageSize,
     populate_template,
+    remap_child_boxes,
     resolve_install_info,
     validate_template_tree,
     warn_deprecated,
@@ -1290,11 +1291,16 @@ class ADR:
         if not children_id_strs:
             return
 
+        new_guids = {}
         for child_id_str in children_id_strs:
             child_attr = templates_json[child_id_str]
             child_template = self._populate_template(child_id_str, child_attr, parent_template)
             child_template.save()
+            new_guids[child_id_str] = str(child_template.guid)
             self._build_templates_from_parent(child_id_str, child_template, templates_json)
+
+        if remap_child_boxes(parent_template, new_guids):
+            parent_template.save()
 
     def import_templates_from_json(self, document: str | Path | dict) -> int:
         """Import a report's template tree from a JSON document into the database.
@@ -1306,8 +1312,9 @@ class ADR:
 
         The document is the one :meth:`import_items_from_json` reads: its
         ``templates`` section lists the templates, and each names itself with
-        ``id`` and points to its ``parent`` and ``children`` by ``id``. The
-        document must describe a single report tree. Items in the same document
+        ``guid`` and points to its ``parent`` and ``children`` by ``guid``. The
+        imported templates get new GUIDs. The document must describe a single
+        report tree. Items in the same document
         are ignored; import them with :meth:`import_items_from_json`.
 
         Parameters

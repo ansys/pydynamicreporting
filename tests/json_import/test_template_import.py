@@ -46,15 +46,16 @@ from ansys.dynamicreporting.core.utils.json_import import (
     build_template_document,
     load_template_document,
 )
+from tests.json_document_helpers import GUID_0, GUID_1, GUID_2, GUID_3, number_guids
 
 PACKAGE_LOGGER = "ansys.dynamicreporting.core"
 LOGGER = logging.getLogger("tests.json_import.templates")
 
 
-def _entry(template_id, name, parent=None, children=(), **extra):
+def _entry(guid, name, parent=None, children=(), **extra):
     """One ``templates`` entry with the keys the exporters always write."""
     return {
-        "id": template_id,
+        "guid": guid,
         "name": name,
         "report_type": "Layout:basic",
         "item_filter": "",
@@ -72,10 +73,10 @@ def _document(*templates, **top):
 # Root A with children B and C; B has child D. Two levels of children catch a
 # child subtree being attached to the wrong sibling.
 TREE = (
-    _entry("Template_0", "A", children=["Template_1", "Template_2"]),
-    _entry("Template_1", "B", "Template_0", ["Template_3"], report_type="Layout:panel"),
-    _entry("Template_3", "D", "Template_1"),
-    _entry("Template_2", "C", "Template_0"),
+    _entry(GUID_0, "A", children=[GUID_1, GUID_2]),
+    _entry(GUID_1, "B", GUID_0, [GUID_3], report_type="Layout:panel"),
+    _entry(GUID_3, "D", GUID_1),
+    _entry(GUID_2, "C", GUID_0),
 )
 
 
@@ -141,16 +142,16 @@ def report_tree(rest_server):
 
 
 @pytest.mark.unit
-def test_load_maps_each_id_to_its_other_keys_in_document_order():
+def test_load_maps_each_guid_to_its_other_keys_in_document_order():
     templates = load_template_document(_document(*TREE), LOGGER)
 
-    assert list(templates) == ["Template_0", "Template_1", "Template_3", "Template_2"]
-    assert templates["Template_1"] == {
+    assert list(templates) == [GUID_0, GUID_1, GUID_3, GUID_2]
+    assert templates[GUID_1] == {
         "name": "B",
         "report_type": "Layout:panel",
         "item_filter": "",
-        "parent": "Template_0",
-        "children": ["Template_3"],
+        "parent": GUID_0,
+        "children": [GUID_3],
     }
 
 
@@ -160,10 +161,10 @@ def test_load_reads_a_file(tmp_path, as_type):
     path = _write(tmp_path / "report.json", _document(*TREE))
 
     assert list(load_template_document(as_type(path), LOGGER)) == [
-        "Template_0",
-        "Template_1",
-        "Template_3",
-        "Template_2",
+        GUID_0,
+        GUID_1,
+        GUID_3,
+        GUID_2,
     ]
 
 
@@ -175,7 +176,7 @@ def test_load_leaves_the_callers_document_unchanged():
     templates = load_template_document(document, LOGGER)
     assert document == before
     # The returned mapping is a copy: changing an entry leaves the caller's document unchanged.
-    templates["Template_0"]["name"] = "A (1)"
+    templates[GUID_0]["name"] = "A (1)"
     assert document == before
 
 
@@ -197,13 +198,13 @@ def test_load_ignores_the_items_section():
 @pytest.mark.unit
 def test_load_reports_every_bad_entry_in_one_error(caplog):
     document = _document(
-        _entry("Template_0", "A", children=["Template_1"]),
-        "Template_1",
-        {"name": "no id", "parent": None, "children": []},
-        _entry(1, "int id"),
-        _entry(None, "null id"),
-        _entry("Template_0", "duplicate"),
-        _entry("Template_1", "good", "Template_0"),
+        _entry(GUID_0, "A", children=[GUID_1]),
+        GUID_1,
+        {"name": "no guid", "parent": None, "children": []},
+        _entry(1, "int guid"),
+        _entry("Template_2", "not a guid"),
+        _entry(GUID_0, "duplicate"),
+        _entry(GUID_1, "good", GUID_0),
     )
 
     with caplog.at_level(logging.WARNING, logger=LOGGER.name):
@@ -214,29 +215,29 @@ def test_load_reports_every_bad_entry_in_one_error(caplog):
     assert lines == [
         "5 problems found:",
         "templates[1]: a template must be a JSON object, got str",
-        "templates[2]: 'id' is required and must be a string, got None",
-        "templates[3]: 'id' is required and must be a string, got 1",
-        "templates[4]: 'id' is required and must be a string, got None",
-        "templates[5]: 'id' 'Template_0' is used by more than one template",
+        "templates[2]: 'guid' is required and must be a GUID, got None",
+        "templates[3]: 'guid' is required and must be a GUID, got 1",
+        "templates[4]: 'guid' is required and must be a GUID, got 'Template_2'",
+        f"templates[5]: 'guid' {GUID_0!r} is used by more than one template",
     ]
     assert len([r for r in caplog.records if "could not be imported" in r.getMessage()]) == 5
 
 
 @pytest.mark.unit
-def test_build_lists_each_template_with_its_id_and_drops_the_root_guid():
+def test_build_replaces_the_labels_and_the_random_guid_with_the_real_guids():
     templates = {
         "Template_0": {"name": "A", "parent": None, "children": ["Template_1"], "guid": "x"},
         "Template_1": {"name": "B", "parent": "Template_0", "children": []},
     }
     before = copy.deepcopy(templates)
 
-    document = build_template_document(templates)
+    document = build_template_document(templates, {GUID_0: 0, GUID_1: 1})
 
     assert document == {
         "schema_version": "1.0.0",
         "templates": [
-            {"id": "Template_0", "name": "A", "parent": None, "children": ["Template_1"]},
-            {"id": "Template_1", "name": "B", "parent": "Template_0", "children": []},
+            {"guid": GUID_0, "name": "A", "parent": None, "children": [GUID_1]},
+            {"guid": GUID_1, "name": "B", "parent": GUID_0, "children": []},
         ],
     }
     assert templates == before
@@ -244,17 +245,10 @@ def test_build_lists_each_template_with_its_id_and_drops_the_root_guid():
 
 @pytest.mark.unit
 def test_build_of_no_templates_is_a_valid_empty_document():
-    document = build_template_document({})
+    document = build_template_document({}, {})
 
     assert document == {"schema_version": "1.0.0", "templates": []}
     assert load_template_document(document, LOGGER) == {}
-
-
-@pytest.mark.unit
-def test_build_and_load_round_trip():
-    templates = load_template_document(_document(*TREE), LOGGER)
-
-    assert load_template_document(build_template_document(templates), LOGGER) == templates
 
 
 # --- Server.import_templates_from_json -----------------------------------------
@@ -275,15 +269,15 @@ def test_import_builds_the_tree_with_the_right_parents_and_children(rest_server)
 @pytest.mark.unit
 def test_import_sets_each_templates_attributes(rest_server):
     root = _entry(
-        "Template_0",
+        GUID_0,
         "A",
-        children=["Template_1"],
+        children=[GUID_1],
         params={"properties": {"TOCitems": "1"}},
         sort_selection="last",
         tags="section=intro",
         item_filter="A|i_type|cont|image;",
     )
-    child = _entry("Template_1", "B", "Template_0", report_type="Layout:panel")
+    child = _entry(GUID_1, "B", GUID_0, report_type="Layout:panel")
 
     rest_server.import_templates_from_json(_document(root, child))
 
@@ -301,6 +295,30 @@ def test_import_sets_each_templates_attributes(rest_server):
         "",
         "",
     )
+
+
+@pytest.mark.unit
+def test_import_moves_the_box_positions_to_the_new_children(rest_server):
+    other = "99999999-0000-4000-8000-000000000000"
+    boxes = {GUID_1: [0, 20, 300, 200, "self"], GUID_2: [300, 20, 300, 200, "scroll"], other: [1]}
+    root = _entry(
+        GUID_0,
+        "A",
+        children=[GUID_1, GUID_2],
+        report_type="Layout:box",
+        params={"HTML": "<h1>A</h1>", "boxes": boxes},
+    )
+    document = _document(root, _entry(GUID_1, "B", GUID_0), _entry(GUID_2, "C", GUID_0))
+
+    rest_server.import_templates_from_json(document)
+
+    a, b, c = _pushed(rest_server)
+    # A position that belongs to no child of the template stays as it was.
+    assert a.get_params() == {
+        "HTML": "<h1>A</h1>",
+        "boxes": {b.guid: boxes[GUID_1], c.guid: boxes[GUID_2], other: [1]},
+    }
+    assert not {a.guid, b.guid, c.guid} & {GUID_0, GUID_1, GUID_2}
 
 
 @pytest.mark.unit
@@ -351,7 +369,7 @@ def test_import_ignores_items_and_the_item_import_ignores_templates(rest_server,
 def test_import_accepts_entries_without_tags_or_params(rest_server):
     # The loader on main still reads item_filter, so the entry keeps it.
     root = {
-        "id": "Template_0",
+        "guid": GUID_0,
         "name": "A",
         "report_type": "Layout:basic",
         "item_filter": "",
@@ -367,7 +385,7 @@ def test_import_accepts_entries_without_tags_or_params(rest_server):
 
 @pytest.mark.unit
 def test_import_warnings_fall_back_to_the_package_logger(rest_server, caplog):
-    document = _document(_entry("Template_0", "A", colour="red"), app_id="old")
+    document = _document(_entry(GUID_0, "A", colour="red"), app_id="old")
 
     with caplog.at_level(logging.WARNING):
         rest_server.import_templates_from_json(document)
@@ -379,7 +397,7 @@ def test_import_warnings_fall_back_to_the_package_logger(rest_server, caplog):
 
 @pytest.mark.unit
 def test_import_warnings_go_to_the_given_logger(rest_server, caplog):
-    document = _document(_entry("Template_0", "A", colour="red"), app_id="old")
+    document = _document(_entry(GUID_0, "A", colour="red"), app_id="old")
 
     with caplog.at_level(logging.WARNING):
         rest_server.import_templates_from_json(document, logger=LOGGER)
@@ -394,12 +412,12 @@ def test_import_warnings_go_to_the_given_logger(rest_server, caplog):
     ("root", "message"),
     [
         pytest.param(
-            _entry("Template_0", "A", report_type="Layout:nope"),
+            _entry(GUID_0, "A", report_type="Layout:nope"),
             "invalid 'report_type' value: 'Layout:nope'",
             id="bad-report-type",
         ),
         pytest.param(
-            _entry("Template_0", "A", item_filter="A|i_type|cont"),
+            _entry(GUID_0, "A", item_filter="A|i_type|cont"),
             "item_filter convention",
             id="bad-item-filter",
         ),
@@ -414,9 +432,9 @@ def test_a_loader_error_is_raised_as_json_import_error(rest_server, root, messag
 
 @pytest.mark.unit
 def test_a_document_error_is_raised_before_any_template_is_saved(rest_server):
-    document = _document(*TREE, _entry("Template_0", "duplicate"))
+    document = _document(*TREE, _entry(GUID_0, "duplicate"))
 
-    with pytest.raises(JSONImportError, match="'Template_0' is used by more than one template"):
+    with pytest.raises(JSONImportError, match=f"'{GUID_0}' is used by more than one template"):
         rest_server.import_templates_from_json(document)
 
     rest_server.put_objects.assert_not_called()
@@ -430,7 +448,7 @@ def test_a_missing_file_raises_invalid_path(rest_server, tmp_path):
 
 @pytest.mark.unit
 def test_a_document_without_a_root_is_rejected(rest_server):
-    document = _document(_entry("Template_0", "A", "Template_1"))
+    document = _document(_entry(GUID_0, "A", GUID_1))
 
     with pytest.raises(JSONImportError):
         rest_server.import_templates_from_json(document)
@@ -445,7 +463,7 @@ EXPORTED_TREE = {
     "schema_version": "1.0.0",
     "templates": [
         {
-            "id": "Template_0",
+            "guid": GUID_0,
             "name": "A",
             "report_type": "Layout:basic",
             "tags": "section=intro",
@@ -453,39 +471,39 @@ EXPORTED_TREE = {
             "params": {"properties": {"TOCitems": "1"}, "sort_selection": "first"},
             "sort_selection": "first",
             "parent": None,
-            "children": ["Template_1", "Template_2"],
+            "children": [GUID_1, GUID_2],
         },
         {
-            "id": "Template_1",
+            "guid": GUID_1,
             "name": "B",
             "report_type": "Layout:panel",
             "tags": "",
             "item_filter": "",
             "params": {},
             "sort_selection": "",
-            "parent": "Template_0",
-            "children": ["Template_3"],
+            "parent": GUID_0,
+            "children": [GUID_3],
         },
         {
-            "id": "Template_3",
+            "guid": GUID_3,
             "name": "D",
             "report_type": "Layout:basic",
             "tags": "",
             "item_filter": "",
             "params": {},
             "sort_selection": "",
-            "parent": "Template_1",
+            "parent": GUID_1,
             "children": [],
         },
         {
-            "id": "Template_2",
+            "guid": GUID_2,
             "name": "C",
             "report_type": "Layout:basic",
             "tags": "",
             "item_filter": "",
             "params": {},
             "sort_selection": "",
-            "parent": "Template_0",
+            "parent": GUID_0,
             "children": [],
         },
     ],
@@ -494,7 +512,10 @@ EXPORTED_TREE = {
 
 @pytest.mark.unit
 def test_export_to_dict_builds_the_import_document(rest_server, report_tree):
-    assert rest_server.export_templates_to_dict(report_tree.guid) == EXPORTED_TREE
+    document = rest_server.export_templates_to_dict(report_tree.guid)
+
+    assert document["templates"][0]["guid"] == report_tree.guid
+    assert number_guids(document) == number_guids(EXPORTED_TREE)
 
 
 @pytest.mark.unit
@@ -509,7 +530,8 @@ def test_export_to_json_writes_the_document_to_a_writable_file(
 
     # The name is used as given: no ".json" is added, and the file stays writable.
     assert [child.name for child in tmp_path.iterdir()] == ["report"]
-    assert json.loads(path.read_text(encoding="utf-8")) == EXPORTED_TREE
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert number_guids(written) == number_guids(EXPORTED_TREE)
     assert stat.S_IMODE(os.stat(path).st_mode) & stat.S_IWRITE
 
 
@@ -523,7 +545,11 @@ def test_export_then_import_round_trips(rest_server, report_tree):
     imported = _link_children(_pushed(rest_server))
     rest_server.get_objects.return_value = imported
     (root,) = [template for template in imported if template.parent is None]
-    assert rest_server.export_templates_to_dict(root.guid) == exported
+    again = rest_server.export_templates_to_dict(root.guid)
+    assert number_guids(again) == number_guids(exported)
+    # The import never reuses a GUID from the document.
+    guids = {template["guid"] for template in exported["templates"]}
+    assert guids.isdisjoint(template["guid"] for template in again["templates"])
 
 
 @pytest.mark.unit

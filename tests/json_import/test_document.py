@@ -128,7 +128,7 @@ def test_every_documented_top_level_key_is_read_without_a_warning(caplog):
 
 @pytest.mark.unit
 def test_get_section_returns_the_list(caplog):
-    templates = [{"id": "Template_0"}]
+    templates = [{"name": "Report"}]
 
     with caplog.at_level(logging.WARNING, logger=LOGGER.name):
         assert get_section({"templates": templates}, "templates", LOGGER) is templates
@@ -180,7 +180,7 @@ def test_problems_error_lists_several_problems_in_order():
 def test_save_document_writes_indented_json_that_reads_back(tmp_path, as_type):
     document = {
         "schema_version": SCHEMA_VERSION,
-        "templates": [{"id": "Template_0", "name": "Résumé ✓", "parent": None, "children": []}],
+        "templates": [{"name": "Résumé ✓", "parent": None, "children": []}],
     }
     path = tmp_path / "report.json"
 

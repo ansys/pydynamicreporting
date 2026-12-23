@@ -22,23 +22,34 @@
 
 """Converting the ``templates`` section of a JSON import document.
 
-A document lists templates, and each one names itself with ``id``. The template
-loaders and exporters work on a mapping of each ``id`` to the template's other
-keys, the same mapping the deprecated template JSON format stores. The template
-keys themselves, and the tree they describe, are checked by the loaders, so
-this module only converts between the list and the mapping.
+A document lists templates, and each one names itself with ``guid``. The
+template loaders work on a mapping of each ``guid`` to the template's other
+keys. The template keys themselves, and the tree they describe, are checked by
+the loaders, so this module only converts between the list and the mapping.
 """
 
 import logging
 import os
+import uuid
 
 from .document import SCHEMA_VERSION, get_section, problems_error, read_document
+
+
+def _is_guid(value: object) -> bool:
+    """Return whether ``value`` is a string that holds a GUID."""
+    if not isinstance(value, str):
+        return False
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
 
 
 def load_template_document(
     document: str | os.PathLike | dict, logger: logging.Logger
 ) -> dict[str, dict]:
-    """Read an import document and return its templates, keyed by ``id``.
+    """Read an import document and return its templates, keyed by ``guid``.
 
     Parameters
     ----------
@@ -50,7 +61,7 @@ def load_template_document(
     Returns
     -------
     dict
-        Each template's ``id`` mapped to its other keys, in document order.
+        Each template's ``guid`` mapped to its other keys, in document order.
         Empty when the document lists no templates.
 
     Raises
@@ -59,7 +70,7 @@ def load_template_document(
         If the file is missing or can't be read.
     JSONImportError
         If the file isn't valid JSON, the top level of the document is invalid,
-        or a template isn't a JSON object with a unique string ``id``. The
+        or a template isn't a JSON object with a unique ``guid``. The
         message lists every such problem.
     """
     raw, _ = read_document(document, logger)
@@ -69,13 +80,13 @@ def load_template_document(
         where = f"templates[{index}]"
         if not isinstance(entry, dict):
             problem = f"a template must be a JSON object, got {type(entry).__name__}"
-        elif not isinstance(entry.get("id"), str):
-            problem = f"'id' is required and must be a string, got {entry.get('id')!r}"
-        elif entry["id"] in templates:
-            problem = f"'id' {entry['id']!r} is used by more than one template"
+        elif not _is_guid(entry.get("guid")):
+            problem = f"'guid' is required and must be a GUID, got {entry.get('guid')!r}"
+        elif entry["guid"] in templates:
+            problem = f"'guid' {entry['guid']!r} is used by more than one template"
         else:
             # Copy, so the loaders never change the caller's document.
-            templates[entry["id"]] = {key: value for key, value in entry.items() if key != "id"}
+            templates[entry["guid"]] = {key: value for key, value in entry.items() if key != "guid"}
             continue
         logger.warning("%s could not be imported: %s", where, problem)
         problems.append(f"{where}: {problem}")
@@ -84,26 +95,33 @@ def load_template_document(
     return templates
 
 
-def build_template_document(templates: dict[str, dict]) -> dict:
-    """Build an import document from templates keyed by ``id``.
+def build_template_document(templates: dict[str, dict], guid_ids: dict[str, int]) -> dict:
+    """Build an import document from an exported template tree.
 
     Parameters
     ----------
     templates : dict
-        Each template's ``id`` mapped to its other keys, as the template tree
-        exporters build it.
+        Each template's ``Template_N`` label mapped to its other keys, as the
+        template tree exporters build it for the deprecated format.
+    guid_ids : dict
+        Each template's GUID mapped to the ``N`` in its label.
 
     Returns
     -------
     dict
         The document, ready for :func:`json.dump` or a template import.
     """
+    guids = {f"Template_{number}": str(guid) for guid, number in guid_ids.items()}
     return {
         "schema_version": SCHEMA_VERSION,
         "templates": [
-            # The exporters give the root a new random "guid" for the deprecated format.
-            # No loader reads it, so the document leaves it out.
-            {"id": template_id, **{key: value for key, value in attrs.items() if key != "guid"}}
-            for template_id, attrs in templates.items()
+            {
+                "guid": guids[label],
+                # Leaves out the "guid" of the deprecated format, which is random or None.
+                **{key: value for key, value in attrs.items() if key != "guid"},
+                "parent": None if attrs["parent"] is None else guids[attrs["parent"]],
+                "children": [guids[child] for child in attrs["children"]],
+            }
+            for label, attrs in templates.items()
         ],
     }

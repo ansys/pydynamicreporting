@@ -41,11 +41,13 @@ from ansys.dynamicreporting.core.exceptions import ADRException, InvalidPath, JS
 from ansys.dynamicreporting.core.serverless import (
     ADR,
     BasicLayout,
+    BoxLayout,
     Item,
     PanelLayout,
     Template,
     TOCLayout,
 )
+from tests.json_document_helpers import GUID_0, GUID_1, GUID_2, GUID_3, number_guids
 
 SAMPLE_OLD_FORMAT = Path(__file__).parents[1] / "test_data" / "sample.json"
 """A template tree in the deprecated ``Template_N``-keyed format."""
@@ -62,26 +64,26 @@ def _deprecation_message(old, new):
 
 
 def _document(root_name):
-    """A four-template report whose root lists its children out of id order."""
+    """A four-template report whose root lists its children out of order."""
     return {
         "schema_version": "1.0.0",
         "templates": [
             {
-                "id": "Template_0",
+                "guid": GUID_0,
                 "name": root_name,
                 "report_type": "Layout:basic",
                 "parent": None,
-                "children": ["Template_2", "Template_1"],
+                "children": [GUID_2, GUID_1],
                 "params": {"HTML": "<h1>Report</h1>"},
                 "item_filter": "",
                 "sort_selection": "",
                 "tags": "dp=json",
             },
             {
-                "id": "Template_1",
+                "guid": GUID_1,
                 "name": "Panel",
                 "report_type": "Layout:panel",
-                "parent": "Template_0",
+                "parent": GUID_0,
                 "children": [],
                 "params": {"comments": "Results"},
                 "item_filter": "A|i_tags|cont|dp=dp227;",
@@ -89,21 +91,21 @@ def _document(root_name):
                 "tags": "",
             },
             {
-                "id": "Template_2",
+                "guid": GUID_2,
                 "name": "Contents",
                 "report_type": "Layout:basic",
-                "parent": "Template_0",
-                "children": ["Template_3"],
+                "parent": GUID_0,
+                "children": [GUID_3],
                 "params": {"column_count": 2},
                 "item_filter": "",
                 "sort_selection": "",
                 "tags": "section=1",
             },
             {
-                "id": "Template_3",
+                "guid": GUID_3,
                 "name": "TOC",
                 "report_type": "Layout:toc",
-                "parent": "Template_2",
+                "parent": GUID_2,
                 "children": [],
                 "params": {},
                 "item_filter": "O|s_app|cont|solver;",
@@ -313,7 +315,7 @@ def test_each_import_reads_only_its_own_section(adr_serverless):
             "invalid 'report_type' value: 'Layout:bad'",
             None,
         ),
-        (1, {"item_filter": "X|i_tags|cont|a"}, "under 'Template_1'", None),
+        (1, {"item_filter": "X|i_tags|cont|a"}, f"under '{GUID_1}'", None),
         (0, {"sort_selection": "middle"}, "sort selection not among the acceptable", ValueError),
     ],
     ids=["item-filter", "report-type", "child-item-filter", "sort-selection"],
@@ -335,19 +337,21 @@ def test_import_reports_an_invalid_template_as_a_json_import_error(
 @pytest.mark.ado_test
 def test_import_without_a_root_raises_json_import_error(adr_serverless):
     document = _document(_unique("json-import-no-root"))
-    document["templates"][0]["parent"] = "Template_2"
+    document["templates"][0]["parent"] = GUID_2
 
     with pytest.raises(JSONImportError, match="No report or root template found"):
         adr_serverless.import_templates_from_json(document)
 
 
 @pytest.mark.ado_test
-def test_import_rejects_duplicate_ids(adr_serverless):
+def test_import_rejects_duplicate_guids(adr_serverless):
     root_name = _unique("json-import-duplicate")
     document = _document(root_name)
-    document["templates"][3]["id"] = "Template_1"
+    document["templates"][3]["guid"] = GUID_1
 
-    with pytest.raises(JSONImportError, match=r"templates\[3\]: 'id' 'Template_1' is used by more"):
+    with pytest.raises(
+        JSONImportError, match=rf"templates\[3\]: 'guid' '{GUID_1}' is used by more"
+    ):
         adr_serverless.import_templates_from_json(document)
 
     assert not Template.filter(name=root_name)
@@ -357,8 +361,8 @@ def test_import_rejects_duplicate_ids(adr_serverless):
 def test_import_lists_every_malformed_entry(adr_serverless):
     root_name = _unique("json-import-malformed")
     document = _document(root_name)
-    document["templates"][1] = "Template_1"
-    del document["templates"][2]["id"]
+    document["templates"][1] = GUID_1
+    del document["templates"][2]["guid"]
 
     with pytest.raises(JSONImportError) as excinfo:
         adr_serverless.import_templates_from_json(document)
@@ -366,7 +370,7 @@ def test_import_lists_every_malformed_entry(adr_serverless):
     message = str(excinfo.value)
     assert "2 problems found" in message
     assert "templates[1]: a template must be a JSON object, got str" in message
-    assert "templates[2]: 'id' is required and must be a string, got None" in message
+    assert "templates[2]: 'guid' is required and must be a GUID, got None" in message
     assert not Template.filter(name=root_name)
 
 
@@ -395,7 +399,7 @@ def test_import_requires_setup(adr_serverless, monkeypatch):
 
 @pytest.mark.ado_test
 def test_export_import_round_trip(adr_serverless):
-    root, _ = _create_tree(adr_serverless, _unique("json-export-round-trip"))
+    root, panel = _create_tree(adr_serverless, _unique("json-export-round-trip"))
 
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
@@ -405,23 +409,52 @@ def test_export_import_round_trip(adr_serverless):
     assert set(exported) == {"schema_version", "templates"}
     assert exported["schema_version"] == "1.0.0"
     templates = exported["templates"]
-    assert [entry["id"] for entry in templates] == [f"Template_{i}" for i in range(4)]
+    guids = [entry["guid"] for entry in templates]
+    assert guids[:2] == [str(root.guid), str(panel.guid)]
     assert [entry["name"] for entry in templates] == [root.name, "Panel", "Contents", "TOC"]
-    assert all("guid" not in entry for entry in templates)
     assert templates[0]["parent"] is None
-    assert templates[0]["children"] == ["Template_1", "Template_2"]
+    assert templates[0]["children"] == [guids[1], guids[2]]
     assert templates[1]["item_filter"] == "A|i_tags|cont|dp=dp2;"
     assert templates[2]["sort_selection"] == "last"
-    assert templates[3]["parent"] == "Template_2"
+    assert templates[3]["parent"] == guids[2]
 
     copy_name = _unique("json-export-round-trip-copy")
     imported = copy.deepcopy(exported)
     imported["templates"][0]["name"] = copy_name
     assert adr_serverless.import_templates_from_json(imported) == 4
 
-    assert adr_serverless.get_report(name=copy_name).export_templates_to_dict() == imported
+    again = adr_serverless.get_report(name=copy_name).export_templates_to_dict()
+    assert number_guids(again) == number_guids(imported)
+    assert set(guids).isdisjoint(entry["guid"] for entry in again["templates"])
     # The import leaves the original report alone.
     assert root.export_templates_to_dict() == exported
+
+
+@pytest.mark.ado_test
+def test_a_box_layout_keeps_its_child_positions_through_a_round_trip(adr_serverless):
+    name = _unique("json-export-box")
+    top = adr_serverless.create_template(BasicLayout, name=name, parent=None)
+    box = adr_serverless.create_template(BoxLayout, name="Box", parent=top)
+    expected = {}
+    for index, child_name in enumerate(("Left", "Right")):
+        child = adr_serverless.create_template(PanelLayout, name=child_name, parent=box)
+        expected[child_name] = [300 * index, 20, 300, 200, "self"]
+        box.set_child_position(str(child.guid), expected[child_name][:4])
+    box.save()
+    document = adr_serverless.export_templates_to_dict(name=name)
+    copy_name = _unique("json-export-box-copy")
+    document["templates"][0]["name"] = copy_name
+
+    # Importing twice also shows that a second import doesn't clash with the first.
+    for _ in range(2):
+        adr_serverless.import_templates_from_json(document)
+
+    copies = Template.filter(name=copy_name, parent=None)
+    assert len(copies) == 2
+    for imported in copies:
+        (imported_box,) = imported.children
+        boxes = imported_box.get_children_layout()
+        assert {c.name: boxes[str(c.guid)] for c in imported_box.children} == expected
 
 
 @pytest.mark.ado_test

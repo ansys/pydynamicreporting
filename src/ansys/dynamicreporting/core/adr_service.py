@@ -1050,7 +1050,8 @@ class Service:
 
         The document is the one :meth:`import_items_from_json` reads. Its
         ``templates`` section lists the templates; each names itself with
-        ``id`` and points to its ``parent`` and ``children`` by ``id``. The
+        ``guid`` and points to its ``parent`` and ``children`` by ``guid``. The
+        imported templates get new GUIDs. The
         document must describe a single report tree. Items in the same document
         are ignored; import them with :meth:`import_items_from_json`.
 
@@ -1232,7 +1233,7 @@ class Service:
         Parameters
         ----------
         templates_json : dict
-            Each template's ``id`` mapped to its other keys.
+            Each template's label or GUID mapped to its other keys.
         """
         # The private loader: the public one is deprecated.
         self.serverobj._load_templates(templates_json, self.logger)

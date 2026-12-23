@@ -534,8 +534,8 @@ class Template(BaseModel):
         # Imported here so that importing the package doesn't load the import code.
         from ..utils.json_import import build_template_document
 
-        templates_data, _, _ = self._to_dict()
-        return build_template_document(templates_data)
+        templates_data, guid_id_map, _ = self._to_dict()
+        return build_template_document(templates_data, guid_id_map)
 
     def export_templates_to_json(self, filename: str | os.PathLike) -> None:
         """Export this report's template tree to a JSON import document file.

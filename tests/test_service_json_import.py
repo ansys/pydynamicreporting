@@ -49,6 +49,7 @@ from ansys.dynamicreporting.core.exceptions import (
 )
 from ansys.dynamicreporting.core.utils import report_objects
 from ansys.dynamicreporting.core.utils.report_remote_server import Server
+from tests.json_document_helpers import GUID_0, GUID_1, GUID_2, number_guids
 
 LOGGER_NAME = "test_service_json_import"
 LOAD_TEMPLATES_DEPRECATION = (
@@ -89,9 +90,9 @@ class _TemplateStore:
         return requests.codes.ok
 
 
-def _template(template_id, name, parent=None, children=(), **extra):
+def _template(guid, name, parent=None, children=(), **extra):
     return {
-        "id": template_id,
+        "guid": guid,
         "name": name,
         "report_type": "Layout:basic",
         "tags": "",
@@ -111,12 +112,12 @@ def _document(*templates, **top):
 def _report(root_name="Report", **intro):
     """A report with two sections, in the order the exporter numbers them."""
     return _document(
-        _template("Template_0", root_name, children=["Template_1", "Template_2"]),
-        _template("Template_1", "Intro", parent="Template_0", **intro),
+        _template(GUID_0, root_name, children=[GUID_1, GUID_2]),
+        _template(GUID_1, "Intro", parent=GUID_0, **intro),
         _template(
-            "Template_2",
+            GUID_2,
             "Images",
-            parent="Template_0",
+            parent=GUID_0,
             report_type="Layout:panel",
             tags="dp=dp227",
             item_filter="A|i_type|cont|image;",
@@ -232,9 +233,9 @@ def test_import_templates_uploads_nothing_after_any_loader_error(service, store,
 
 @pytest.mark.unit
 def test_import_templates_checks_the_document_before_using_the_service(service):
-    document = _document(_template("Template_0", "Report"), _template("Template_0", "Copy"))
+    document = _document(_template(GUID_0, "Report"), _template(GUID_0, "Copy"))
 
-    with pytest.raises(JSONImportError, match="'Template_0' is used by more than one template"):
+    with pytest.raises(JSONImportError, match=f"'{GUID_0}' is used by more than one template"):
         service.import_templates_from_json(document)
 
     service.serverobj.get_objects.assert_not_called()
@@ -243,7 +244,7 @@ def test_import_templates_checks_the_document_before_using_the_service(service):
 
 @pytest.mark.unit
 def test_import_templates_without_a_root_raises_json_import_error(service, store):
-    document = _document(_template("Template_0", "Report", parent="Template_1"))
+    document = _document(_template(GUID_0, "Report", parent=GUID_1))
 
     with pytest.raises(JSONImportError):
         service.import_templates_from_json(document)
@@ -285,7 +286,7 @@ def test_template_import_and_export_emit_no_deprecation_warning(service, tmp_pat
 @pytest.mark.unit
 def test_load_templates_warns_and_still_reads_the_old_format(service, store, tmp_path):
     # The deprecated format maps each id to the template, with no document around it.
-    old_format = {entry.pop("id"): entry for entry in copy.deepcopy(_report()["templates"])}
+    old_format = {entry.pop("guid"): entry for entry in copy.deepcopy(_report()["templates"])}
     path = tmp_path / "old.json"
     path.write_text(json.dumps(old_format), encoding="utf-8")
 
@@ -315,7 +316,7 @@ def test_load_templates_logs_and_raises_on_invalid_json(service, tmp_path, caplo
 @pytest.mark.unit
 def test_load_templates_logs_and_raises_on_an_invalid_template(service, store, tmp_path, caplog):
     old_format = {
-        entry.pop("id"): entry
+        entry.pop("guid"): entry
         for entry in copy.deepcopy(_report(report_type="Layout:nope")["templates"])
     }
     path = tmp_path / "invalid.json"
@@ -365,7 +366,7 @@ def test_export_templates_to_dict_returns_the_imported_document(service):
     document = _report()
     service.import_templates_from_json(document)
 
-    assert service.export_templates_to_dict("Report") == document
+    assert number_guids(service.export_templates_to_dict("Report")) == number_guids(document)
 
 
 @pytest.mark.unit
@@ -377,7 +378,8 @@ def test_export_templates_to_json_writes_the_document(service, tmp_path):
     service.export_templates_to_json("Report", path)
 
     assert [entry.name for entry in tmp_path.iterdir()] == ["report.out"]
-    assert json.loads(path.read_text(encoding="utf-8")) == _report()
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert number_guids(written) == number_guids(_report())
 
 
 @pytest.mark.ado_test
@@ -393,4 +395,4 @@ def test_import_then_export_templates_round_trip(adr_service_create) -> None:
         adr_service_create.serverobj.del_objects(report.report)
 
     assert count == 3
-    assert exported == document
+    assert number_guids(exported) == number_guids(document)

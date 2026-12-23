@@ -306,9 +306,9 @@ created. For the document format, see :ref:`ref_json_import_guide`.
     # ...or let ADR find the report with the same keyword arguments as get_report().
     adr.export_templates_to_json("wing_report.json", name="Wing Simulation Report")
 
-In the document, each template has an ``id`` such as ``Template_0``. Ids only
-link parents and children within the document, and any unique string works.
-They are not stored: every imported template gets a new GUID.
+In the document, each template has a ``guid``, and refers to its parent and
+children by theirs. Every imported template gets a new GUID, and the child
+positions of a box layout follow the new GUIDs.
 
 The whole document is checked before anything is saved. It must have exactly one
 root template, every ``parent`` and ``children`` entry must name a template in

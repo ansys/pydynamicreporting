@@ -43,19 +43,19 @@ Write a document. This one holds a report with one section, and two items:
      "schema_version": "1.0.0",
      "templates": [
        {
-         "id": "Template_0",
+         "guid": "3f2b8c1e-5d47-4a90-9c6b-1e7a2d4f8b03",
          "name": "Thermal Report",
          "report_type": "Layout:basic",
          "parent": null,
-         "children": ["Template_1"],
+         "children": ["a81d6e52-0c3f-4b7e-8f19-6d5c2b9e7a40"],
          "item_filter": "",
          "params": {"HTML": "<h1>Thermal Report</h1>"}
        },
        {
-         "id": "Template_1",
+         "guid": "a81d6e52-0c3f-4b7e-8f19-6d5c2b9e7a40",
          "name": "Results",
          "report_type": "Layout:panel",
-         "parent": "Template_0",
+         "parent": "3f2b8c1e-5d47-4a90-9c6b-1e7a2d4f8b03",
          "children": [],
          "item_filter": "A|i_src|cont|thermal_solver;"
        }
@@ -141,21 +141,22 @@ Templates
 ---------
 
 ``templates`` lists the templates of one report. Each template names itself
-with ``id``, and refers to its parent and children by their ``id``:
+with ``guid``, and refers to its parent and children by their ``guid``:
 
 ==================  ========  =================================================
 Key                 Required  Description
 ==================  ========  =================================================
-``id``              yes       Any string, such as ``"Template_0"``. Each
-                              template needs its own ``id``.
+``guid``            yes       GUID of the template. Each template needs its
+                              own. The export writes the GUID that the
+                              template has in the database.
 ``name``            yes       Template name. The name of the top-level template
                               is the report name.
 ``report_type``     yes       Template type, such as ``"Layout:basic"``. See
                               the list after this table.
-``parent``          yes       ``id`` of the parent template, or ``null`` for
+``parent``          yes       ``guid`` of the parent template, or ``null`` for
                               the top-level template.
-``children``        yes       ``id`` of each child template, in order. Can be
-                              an empty list.
+``children``        yes       ``guid`` of each child template, in order. Can
+                              be an empty list.
 ``item_filter``     no        Item filter, such as
                               ``"A|i_tags|cont|section=intro;"``. Leave it out
                               or use ``""`` for no filter.
@@ -180,9 +181,12 @@ The import starts at the top-level template and follows ``children``, so the
 order of the list doesn't matter. Keys that the format doesn't know are
 ignored, and a warning is logged.
 
-The ``id`` values only connect the templates within one document. The import
-creates new templates, and the export numbers the templates again, starting
-with ``Template_0`` for the top-level template.
+The import creates new templates with new GUIDs, so you can import a document
+into the database it came from. It updates ``parent``, ``children``, and the
+child positions of a ``Layout:box`` template (``params["boxes"]``) to match. A
+``Layout:reportlink`` template keeps linking to the same report.
+
+To write a document yourself, create each GUID with ``str(uuid.uuid4())``.
 
 Items
 -----
@@ -366,20 +370,20 @@ Invalid templates
 ~~~~~~~~~~~~~~~~~
 
 Before it creates anything, the template import checks that each template is a
-JSON object with its own string ``id``. Its ``JSONImportError`` message lists
-every such problem:
+JSON object with its own ``guid``. Its ``JSONImportError`` message lists every
+such problem:
 
 .. code:: text
 
    The JSON import failed : 2 problems found:
-   templates[1]: 'id' is required and must be a string, got None
-   templates[3]: 'id' 'Template_2' is used by more than one template
+   templates[1]: 'guid' is required and must be a GUID, got None
+   templates[3]: 'guid' 'a81d6e52-0c3f-4b7e-8f19-6d5c2b9e7a40' is used by more than one template
 
-The other template keys are checked as each template is created. The import
-stops at the first invalid template and raises ``JSONImportError``, and the
-templates created before it can remain in the database. Service mode then
-deletes that partial report. Serverless and low-level mode leave it, so delete
-it before you import the corrected document.
+It then checks the other template keys and the tree, and raises
+``JSONImportError`` for the first problem. If the templates can't be saved, the
+import also raises ``JSONImportError`` and keeps none of them. In service and
+low-level mode, some templates can remain if the connection is lost during that
+cleanup.
 
 Importing again
 ---------------
@@ -418,8 +422,8 @@ Migrating from the deprecated template methods
 ----------------------------------------------
 
 Before 1.1.0, PyDynamicReporting imported and exported templates with methods
-that use a different JSON format: one object that maps each template ``id`` to
-the template's other keys, without ``schema_version``. These methods and that
+that use a different JSON format: one object that maps a label for each
+template, such as ``Template_0``, to the template's other keys, without ``schema_version``. These methods and that
 format are deprecated since 1.1.0 and will be removed in 2.0:
 
 =========================================  ====================================================

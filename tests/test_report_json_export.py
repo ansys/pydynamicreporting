@@ -41,6 +41,7 @@ import pytest
 from ansys.dynamicreporting.core import Report
 from ansys.dynamicreporting.core.exceptions import ConnectionToServiceError
 from ansys.dynamicreporting.core.utils.report_remote_server import Server
+from tests.json_document_helpers import number_guids
 
 LOGGER_NAME = "test_report_json_export"
 EXPORT_JSON_DEPRECATION = (
@@ -48,11 +49,12 @@ EXPORT_JSON_DEPRECATION = (
     "Use 'Report.export_templates_to_json' instead."
 )
 
+# The export, with each GUID replaced by its position (see number_guids).
 EXPECTED_DOCUMENT = {
     "schema_version": "1.0.0",
     "templates": [
         {
-            "id": "Template_0",
+            "guid": "guid-0",
             "name": "Report",
             "report_type": "Layout:basic",
             "tags": "",
@@ -60,17 +62,17 @@ EXPECTED_DOCUMENT = {
             "params": {},
             "sort_selection": "",
             "parent": None,
-            "children": ["Template_1"],
+            "children": ["guid-1"],
         },
         {
-            "id": "Template_1",
+            "guid": "guid-1",
             "name": "Images",
             "report_type": "Layout:panel",
             "tags": "dp=dp227",
             "item_filter": "A|i_type|cont|image;",
             "params": {"colormode": "dark"},
             "sort_selection": "",
-            "parent": "Template_0",
+            "parent": "guid-0",
             "children": [],
         },
     ],
@@ -118,8 +120,13 @@ def test_template_export_requires_a_connection(service, tmp_path):
 
 @pytest.mark.unit
 def test_export_templates_to_dict_returns_the_import_document():
-    # The deprecated exporter adds a random "guid" to the root; the document leaves it out.
-    assert _report_with_templates().export_templates_to_dict() == EXPECTED_DOCUMENT
+    report = _report_with_templates()
+
+    document = report.export_templates_to_dict()
+
+    # The deprecated exporter gives the root a random "guid"; the document has the real one.
+    assert document["templates"][0]["guid"] == report.report.guid
+    assert number_guids(document) == EXPECTED_DOCUMENT
 
 
 @pytest.mark.unit
@@ -129,9 +136,11 @@ def test_export_templates_to_json_writes_an_indented_writable_file(tmp_path, as_
     path = tmp_path / "report.out"
     path.write_text("old content", encoding="utf-8")
 
-    _report_with_templates().export_templates_to_json(as_path(path))
+    report = _report_with_templates()
+    report.export_templates_to_json(as_path(path))
 
-    assert path.read_text(encoding="utf-8") == json.dumps(EXPECTED_DOCUMENT, indent=4)
+    expected = json.dumps(report.export_templates_to_dict(), indent=4)
+    assert path.read_text(encoding="utf-8") == expected
     assert [entry.name for entry in tmp_path.iterdir()] == ["report.out"]
     assert _is_writable(path)
 
