@@ -49,15 +49,13 @@ def test_ci_enforces_uv_lock_consistency():
     assert len(lock_steps) == 1
 
 
-def test_uv_required_version_allows_patch_updates():
-    """[tool.uv].required-version must allow patch updates so ansys/actions latest uv works."""
+def test_uv_required_version_sets_a_minimum_only():
+    """[tool.uv].required-version must accept any newer uv, which ansys/actions installs."""
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     required_version = pyproject["tool"]["uv"]["required-version"]
     spec = SpecifierSet(required_version)
 
     assert "0.13.14" not in spec
     assert "0.13.15" in spec
-    # ansys/actions installs the newest uv patch release, so patch updates must pass.
-    assert "0.13.99" in spec, f"{required_version!r} must allow uv patch updates"
-    assert "0.14.99" in spec
-    assert "0.15.0" not in spec
+    # An upper limit or an exact pin fails every CI job when a newer uv is released.
+    assert [s.operator for s in spec] == [">="], f"{required_version!r} must set a minimum only"
