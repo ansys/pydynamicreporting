@@ -461,8 +461,9 @@ the deprecated method, and export the report with ``export_templates_to_json``:
 In service mode, convert the file on a service that doesn't already have a
 report with the same name. Otherwise, the loaded report is renamed.
 
-Unlike the deprecated export methods, the new ones don't make the file
-read-only, and unlike ``Template.to_json``, they don't add ``.json`` to the file
+The deprecated export methods make the file read-only. The new
+``export_templates_to_json`` methods don't, so exporting to the same file again
+replaces it. Unlike ``Template.to_json``, they also don't add ``.json`` to the file
 name.
 
 Versioning

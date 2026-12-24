@@ -86,9 +86,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   template JSON format they read and write. They still work and issue a `DeprecationWarning`
   that names the replacement: `import_templates_from_json()`, `export_templates_to_dict()`, or
   `export_templates_to_json()`. To convert a file, load it with the deprecated method and
-  export the report with `export_templates_to_json()`. Unlike the deprecated export methods,
-  the new ones don't make the file read-only, and unlike `Template.to_json()`, they don't add
-  `.json` to the file name.
+  export the report with `export_templates_to_json()`. The deprecated export methods
+  (`Report.export_json()`, `Server.store_json()` and `Template.to_json()`) still make the file
+  read-only. The new `export_templates_to_json()` methods don't, so exporting to the same file
+  again replaces it. Unlike `Template.to_json()`, they also don't add `.json` to the file name.
 - The `file_name` parameter of `Report.export_pdf()`, `Report.export_browser_pdf()`,
   `Server.export_report_as_pdf()`, `Server.export_report_as_browser_pdf()`,
   `Server.export_report_as_pptx()`, and `examples.download_file()`, and the `output_file_name`

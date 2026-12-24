@@ -946,7 +946,8 @@ class Report:
         Parameters
         ----------
         filename : str or os.PathLike
-            Path of the JSON file. An existing file is replaced.
+            Path of the JSON file. An existing file is replaced. Unlike the
+            deprecated export methods, the file isn't made read-only.
 
         Raises
         ------
@@ -970,7 +971,7 @@ class Report:
 
     def export_json(self, json_file_path: str) -> None:
         """
-        Export this report to a JSON-formatted file.
+        Export this report to a JSON-formatted file. The file is made read-only.
 
         .. deprecated:: 1.1.0
             Use :meth:`export_templates_to_json`, which writes the versioned JSON

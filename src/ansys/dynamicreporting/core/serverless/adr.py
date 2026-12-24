@@ -1385,7 +1385,8 @@ class ADR:
         Parameters
         ----------
         filename : str or pathlib.Path
-            Path of the JSON file. An existing file is replaced.
+            Path of the JSON file. An existing file is replaced. Unlike the
+            deprecated export methods, the file isn't made read-only.
         **kwargs : Any
             Template fields that identify the report, as in :meth:`get_report`
             (for example, ``name="Report Name"``).

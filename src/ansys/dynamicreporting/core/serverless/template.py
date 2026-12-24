@@ -557,7 +557,8 @@ class Template(BaseModel):
         Parameters
         ----------
         filename : str or os.PathLike
-            Path of the JSON file. An existing file is replaced.
+            Path of the JSON file. An existing file is replaced. Unlike the
+            deprecated export methods, the file isn't made read-only.
 
         Raises
         ------

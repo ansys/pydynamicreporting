@@ -1404,7 +1404,8 @@ class Server:
         report_guid : str
             GUID of the root template of the report.
         filename : str or os.PathLike
-            Path of the JSON file. An existing file is replaced.
+            Path of the JSON file. An existing file is replaced. Unlike the
+            deprecated export methods, the file isn't made read-only.
         """
         # Imported here so that importing the package doesn't load the import code.
         from .json_import import save_document
@@ -1452,7 +1453,8 @@ class Server:
 
     def store_json(self, root_guid, filename):
         """
-        Given a root guid, generate a JSON file rooted this guid, and store the file on disk
+        Given a root guid, generate a JSON file rooted this guid, and store the file on disk.
+        The file is made read-only.
 
         .. deprecated:: 1.1.0
             Use :meth:`export_templates_to_json`. This method and the template

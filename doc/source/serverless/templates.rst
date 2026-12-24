@@ -100,7 +100,7 @@ Common methods include:
 - ``add_property(props_dict)``: Add/update keys within the “properties” dictionary.
 - ``render(context=None, item_filter="", request=None)``: Render the template to HTML string.
 - ``export_templates_to_dict()``: Return the full template tree as a JSON import document (a dictionary). Only root templates can be exported.
-- ``export_templates_to_json(filename)``: Write the full template tree to a JSON import document file. Only root templates can be exported.
+- ``export_templates_to_json(filename)``: Write the full template tree to a JSON import document file, replacing any existing file. Only root templates can be exported. Unlike the deprecated ``to_json()``, the file isn't made read-only and ``.json`` isn't added to its name.
 - ``reorder_child(target_child_template, new_position_index)``: Reorder the target template in the `children` list to the specified position.
 
 Template Parameters
@@ -332,7 +332,8 @@ as ``__cause__``.
 The ``load_templates_from_file()``, ``load_templates()``, ``to_dict()``, and
 ``to_json()`` methods, and the JSON format they use, are deprecated since 1.1.0
 and will be removed in 2.0. The guide describes how to convert a file in that
-format.
+format. ``to_json()`` still makes the file it writes read-only and adds ``.json``
+to its name; ``export_templates_to_json()`` does neither.
 
 ``TemplateEditorJSONLoadingError`` from
 ``ansys.dynamicreporting.core.utils.exceptions`` is deprecated. Importing it
