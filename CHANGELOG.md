@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Import report items and report templates from one versioned JSON document
+  (`schema_version` `"1.0.0"`), and export report templates to it. The document holds an
+  `items` list and a `templates` list, and each import reads only its own section, so one
+  document can hold a report and its items. `Service`, serverless `ADR`, and the low-level
+  `Server` provide `import_items_from_json()` and `import_templates_from_json()`, which take a
+  file path or a dictionary and return the number of objects created. Invalid documents raise
+  `JSONImportError`.
+- `export_templates_to_dict()` and `export_templates_to_json()` on service-mode `Report`
+  and serverless root `Template` objects, and on `Service` (by report name), serverless `ADR`
+  (by template fields such as `name`), and the low-level `Server` (by report GUID). The result
+  is the JSON document that `import_templates_from_json()` reads. Templates are identified by
+  their GUID, and get new GUIDs when imported. Box layouts keep the positions of their children.
+
 ### Changed
 
 - Document ADR's return to multiple releases per year while retaining the
@@ -63,12 +78,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - `ansys.dynamicreporting.core.utils.exceptions.TemplateEditorJSONLoadingError`.
   Importing it returns `JSONImportError` and emits a `DeprecationWarning`.
+- The template JSON methods `Service.load_templates()`, `Report.export_json()`, serverless
+  `ADR.load_templates()`, `ADR.load_templates_from_file()`, `Template.to_dict()`, and
+  `Template.to_json()`, and the low-level `Server.load_templates()`,
+  `Server.load_templates_from_file()`, `Server.get_templates_as_dict()`, and
+  `Server.store_json()` are deprecated since 1.1.0 and will be removed in 2.0, along with the
+  template JSON format they read and write. They still work and issue a `DeprecationWarning`
+  that names the replacement: `import_templates_from_json()`, `export_templates_to_dict()`, or
+  `export_templates_to_json()`. To convert a file, load it with the deprecated method and
+  export the report with `export_templates_to_json()`. The deprecated export methods
+  (`Report.export_json()`, `Server.store_json()` and `Template.to_json()`) still make the file
+  read-only. The new `export_templates_to_json()` methods don't, so exporting to the same file
+  again replaces it. Unlike `Template.to_json()`, they also don't add `.json` to the file name.
+- The `file_name` parameter of `Report.export_pdf()`, `Report.export_browser_pdf()`,
+  `Server.export_report_as_pdf()`, `Server.export_report_as_browser_pdf()`,
+  `Server.export_report_as_pptx()`, and `examples.download_file()`, and the `output_file_name`
+  parameter of `generate_enhanced_image_as_tiff()`, are renamed to `filename`. The old names
+  are deprecated since 1.1.0 and will be removed in 2.0. Passing one by keyword still works
+  and issues a `DeprecationWarning`; passing it together with `filename` raises `TypeError`.
 - `<db_directory>/view_report.nexdb` in serverless mode. Serverless `ADR` no longer
   reads or writes it, and leaves existing files in place. Service mode still writes
   it for new databases, and the ADR launcher still reads it.
 
 ### Fixed
 
+- Serverless templates loaded from the database list their `children` in the saved order, as
+  the rendered report does. Before, they came in database order, so saving a loaded template
+  reset the order of its sections.
 - Browser-PDF export wraps tree labels and values, including long identifiers,
   within the available column width instead of clipping them on narrow pages.
 - Browser-PDF export no longer squeezes a visual into the space left by a long

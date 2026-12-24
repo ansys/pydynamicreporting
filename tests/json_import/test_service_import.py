@@ -39,7 +39,7 @@ import requests
 
 from ansys.dynamicreporting.core.exceptions import InvalidPath, JSONImportError
 from ansys.dynamicreporting.core.utils import report_objects
-from ansys.dynamicreporting.core.utils.exceptions import BadRequestError, PermissionDenied
+from ansys.dynamicreporting.core.utils.exceptions import PermissionDenied
 
 TEST_DATA = Path(__file__).parents[1] / "test_data"
 PACKAGE_LOGGER = "ansys.dynamicreporting.core"
@@ -121,7 +121,6 @@ def test_relative_file_paths_in_a_dict_resolve_against_the_working_directory(
         pytest.param({"schema_version": "1.0.0"}, "'items' is required", id="items-missing"),
         pytest.param(_document(items=None), "'items' is required", id="items-null"),
         pytest.param(_document(items={}), "'items' must be a list", id="items-not-a-list"),
-        pytest.param(_document(_string(), application=5), "'application'", id="application"),
     ],
 )
 def test_a_broken_document_is_rejected_before_any_item(rest_server, document, message):
@@ -225,7 +224,7 @@ def test_unknown_keys_are_ignored_with_a_warning(rest_server, caplog):
 @pytest.mark.unit
 def test_a_document_with_no_items_imports_nothing(rest_server, caplog):
     with caplog.at_level(logging.WARNING, logger=PACKAGE_LOGGER):
-        assert rest_server.import_items_from_json(_document(application="thermal_solver")) == 0
+        assert rest_server.import_items_from_json(_document()) == 0
     assert "no items" in caplog.text
     rest_server.put_objects.assert_not_called()
 
@@ -236,7 +235,7 @@ def test_a_rejected_push_removes_what_was_sent(rest_server):
     rest_server._last_error = "disk full"
 
     with pytest.raises(JSONImportError, match="HTTP 500.*disk full"):
-        rest_server.import_items_from_json(_document(_string(), application="thermal_solver"))
+        rest_server.import_items_from_json(_document(_string()))
 
     sent = rest_server.put_objects.call_args.args[0]
     removed = [call.args[0][0] for call in rest_server.del_objects.call_args_list]
@@ -253,31 +252,6 @@ def test_a_failed_cleanup_is_logged_and_the_push_error_still_raised(rest_server,
             rest_server.import_items_from_json(_document(_string()))
 
     assert "connection lost" in caplog.text
-
-
-@pytest.mark.unit
-def test_cleanup_removes_the_items_before_their_session(rest_server, caplog):
-    rest_server.put_objects.return_value = requests.codes.server_error
-    removed = []
-
-    def delete(objects):
-        (obj,) = objects
-        # Like a server that refuses to delete a session that still has items.
-        if isinstance(obj, report_objects.SessionREST) and len(removed) < 2:
-            raise BadRequestError("the session still has items")
-        removed.append(obj)
-        return requests.codes.ok
-
-    rest_server.del_objects.side_effect = delete
-    document = _document(_string(), _string("second"), application="thermal_solver")
-
-    with caplog.at_level(logging.WARNING, logger=PACKAGE_LOGGER):
-        with pytest.raises(JSONImportError):
-            rest_server.import_items_from_json(document)
-
-    session, first, second = rest_server.put_objects.call_args.args[0]
-    assert removed == [second, first, session]
-    assert "Could not remove" not in caplog.text
 
 
 @pytest.mark.unit

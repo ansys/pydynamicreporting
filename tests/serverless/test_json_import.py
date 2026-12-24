@@ -34,7 +34,7 @@ import numpy
 import pytest
 
 from ansys.dynamicreporting.core.exceptions import JSONImportError
-from ansys.dynamicreporting.core.serverless import HTML, Item, Session, String
+from ansys.dynamicreporting.core.serverless import HTML, Item, String
 from ansys.dynamicreporting.core.utils import report_objects
 
 TEST_DATA = Path(__file__).parents[1] / "test_data"
@@ -52,7 +52,7 @@ def test_importing_the_package_does_not_load_the_import_machinery():
         "import sys; "
         "import ansys.dynamicreporting.core; "
         "import ansys.dynamicreporting.core.serverless; "
-        "print([n for n in sys.modules if 'json_item_import' in n])"
+        "print([n for n in sys.modules if 'json_import' in n])"
     )
     completed = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, check=True
@@ -60,8 +60,8 @@ def test_importing_the_package_does_not_load_the_import_machinery():
     assert completed.stdout.strip() == "[]"
 
 
-def _sample_document(tmp_path, application):
-    """Copy the sample document and its media into tmp_path, with a unique application."""
+def _sample_document(tmp_path, token):
+    """Copy the sample document and its media into tmp_path, with ``token`` in each item name."""
     media = tmp_path / "media"
     media.mkdir()
     shutil.copy(TEST_DATA / "aa_00_0_alpha1.png", media / "contour.png")
@@ -69,7 +69,8 @@ def _sample_document(tmp_path, application):
     shutil.copy(TEST_DATA / "flow2d.csf", media / "assembly.csf")
     (media / "solver.log").write_text("Solver finished.\n", encoding="utf-8")
     document = json.loads(SAMPLE.read_text(encoding="utf-8"))
-    document["application"] = application
+    for item in document["items"]:
+        item["name"] = f"{item['name']}-{token}"
     path = tmp_path / "report.json"
     path.write_text(json.dumps(document), encoding="utf-8")
     return path, document
@@ -93,10 +94,11 @@ def _expected(document):
     return expected
 
 
-def _read_serverless(application):
-    session = Session.get(application=application)
+def _read_serverless(token):
     found = {}
-    for item in Item.filter(session=session):
+    sessions = set()
+    for item in Item.filter(name__endswith=token):
+        sessions.add(str(item.session.guid))
         entry = {"type": str(item.type), "tags": item.tags, "source": item.source}
         if entry["type"] in CONTENT_TYPES:
             entry["content"] = item.content
@@ -104,16 +106,11 @@ def _read_serverless(application):
             entry["content"] = item.content.tolist()
             entry.update({key: getattr(item, key) for key in TABLE_SETTINGS})
         found[item.name] = entry
-    return session, found
+    return sessions, found
 
 
-def _read_service(server, application):
-    items = server.get_objects(
-        objtype=report_objects.ItemREST, query=f"A|s_app|cont|{application};"
-    )
-    sessions = {
-        session.guid: session for session in server.get_objects(objtype=report_objects.SessionREST)
-    }
+def _read_service(server, token):
+    items = server.get_objects(objtype=report_objects.ItemREST, query=f"A|i_name|cont|{token};")
     found = {}
     for item in items:
         entry = {"type": item.type, "tags": item.tags, "source": item.source}
@@ -123,48 +120,40 @@ def _read_service(server, application):
             entry["content"] = numpy.asarray(item.payloaddata["array"]).tolist()
             entry.update({key: item.payloaddata.get(key) for key in TABLE_SETTINGS})
         found[item.name] = entry
-    used = {item.session for item in items}
-    assert len(used) == 1, f"expected one session, got {used}"
-    return sessions[used.pop()], found
-
-
-def _remove_serverless_import(application):
-    for session in Session.filter(application=application):
-        Item.filter(session=session).delete()
-        session.delete()
+    return {str(item.session) for item in items}, found
 
 
 @pytest.mark.ado_test
 def test_both_modes_import_the_sample_document_the_same_way(
     adr_service_create, adr_serverless, tmp_path
 ):
-    application = f"json-import-{uuid4().hex[:12]}"
-    path, document = _sample_document(tmp_path, application)
+    token = f"json-import-{uuid4().hex[:12]}"
+    path, document = _sample_document(tmp_path, token)
     expected = _expected(document)
     try:
         assert adr_service_create.import_items_from_json(path) == len(document["items"])
         assert adr_serverless.import_items_from_json(path) == len(document["items"])
 
-        service_session, service_items = _read_service(adr_service_create.serverobj, application)
-        serverless_session, serverless_items = _read_serverless(application)
+        server = adr_service_create.serverobj
+        service_sessions, service_items = _read_service(server, token)
+        serverless_sessions, serverless_items = _read_serverless(token)
 
         assert service_items == expected
         assert serverless_items == expected
-        assert serverless_session.application == application
-        for field in ("application", "hostname", "platform", "version"):
-            assert getattr(service_session, field) == getattr(serverless_session, field)
+        # Imported items join the session each mode already uses.
+        assert service_sessions == {str(server.get_default_session().guid)}
+        assert serverless_sessions == {str(adr_serverless.session_guid)}
     finally:
-        _remove_serverless_import(application)
+        Item.filter(name__endswith=token).delete()
 
 
 @pytest.mark.ado_test
 def test_serverless_import_saves_nothing_when_a_later_item_is_invalid(adr_serverless):
-    application = f"json-import-{uuid4().hex[:12]}"
+    token = f"json-import-{uuid4().hex[:12]}"
     document = {
         "schema_version": "1.0.0",
-        "application": application,
         "items": [
-            {"type": "string", "name": f"kept-{application}", "content": "Done."},
+            {"type": "string", "name": f"kept-{token}", "content": "Done."},
             {"type": "text", "name": "bad", "content": "x"},
         ],
     }
@@ -174,24 +163,22 @@ def test_serverless_import_saves_nothing_when_a_later_item_is_invalid(adr_server
         adr_serverless.import_items_from_json(document)
 
     assert adr_serverless.get_item_count() == count_before
-    assert not Session.filter(application=application)
 
 
 @pytest.mark.ado_test
 def test_serverless_import_removes_saved_items_when_the_save_fails(adr_serverless, monkeypatch):
-    application = f"json-import-{uuid4().hex[:12]}"
+    token = f"json-import-{uuid4().hex[:12]}"
 
     def fail_save(self, **kwargs):
         raise DatabaseError("database is locked")
 
-    # The second item fails at the database, after the session and first item are saved.
+    # The second item fails at the database, after the first item is saved.
     monkeypatch.setattr(HTML, "save", fail_save)
     document = {
         "schema_version": "1.0.0",
-        "application": application,
         "items": [
-            {"type": "string", "name": f"first-{application}", "content": "Done."},
-            {"type": "html", "name": f"second-{application}", "content": "<p>Done.</p>"},
+            {"type": "string", "name": f"first-{token}", "content": "Done."},
+            {"type": "html", "name": f"second-{token}", "content": "<p>Done.</p>"},
         ],
     }
 
@@ -199,22 +186,16 @@ def test_serverless_import_removes_saved_items_when_the_save_fails(adr_serverles
         adr_serverless.import_items_from_json(document)
 
     assert isinstance(excinfo.value.__cause__, DatabaseError)
-    assert not String.filter(name=f"first-{application}")
-    assert not Session.filter(application=application)
+    assert not String.filter(name=f"first-{token}")
 
 
 @pytest.mark.ado_test
-def test_serverless_import_of_no_items_creates_no_session(adr_serverless, caplog):
-    application = f"json-import-{uuid4().hex[:12]}"
+def test_serverless_import_of_no_items_creates_nothing(adr_serverless, caplog):
+    count_before = adr_serverless.get_item_count()
 
-    assert (
-        adr_serverless.import_items_from_json(
-            {"schema_version": "1.0.0", "application": application, "items": []}
-        )
-        == 0
-    )
+    assert adr_serverless.import_items_from_json({"schema_version": "1.0.0", "items": []}) == 0
 
-    assert not Session.filter(application=application)
+    assert adr_serverless.get_item_count() == count_before
     assert "no items" in caplog.text
 
 

@@ -1159,10 +1159,11 @@ class Server:
             ansys_version=ansys_version,
         )
 
+    @common_utils.renamed_parameter("file_name", "filename", since="1.1.0", removed_in="2.0")
     def export_report_as_browser_pdf(
         self,
         report_guid,
-        file_name,
+        filename,
         *,
         query=None,
         item_filter=None,
@@ -1190,8 +1191,12 @@ class Server:
         ----------
         report_guid : str
             The GUID of the report to export.
-        file_name : str
+        filename : str
             The name of the output PDF file.
+
+            .. versionchanged:: 1.1.0
+                Renamed from ``file_name``, which still works as a deprecated
+                keyword until 2.0.
         query : dict, optional
             A dictionary of query parameters to include in the report generation request.
             These play the same role on the remote-service side that ``context`` does
@@ -1224,14 +1229,14 @@ class Server:
             binary. This remote-service path renders the live report URL in a local headless browser
             using that product-shipped browser binary, so it does not rely on a separately installed one.
         """
-        if not file_name:
-            raise ADRException("A non-empty file_name must be provided for browser PDF export.")
+        if not filename:
+            raise ADRException("A non-empty filename must be provided for browser PDF export.")
 
         # Copy the caller's query dictionary so the browser-specific ``print='pdf'`` flag does
         # not leak back into the caller's reusable request configuration.
         browser_query = dict(query or {})
         browser_query["print"] = "pdf"
-        output_path = Path(os.path.abspath(file_name))
+        output_path = Path(os.path.abspath(filename))
 
         try:
             # Import lazily so regular server workflows do not pay the Playwright import cost
@@ -1269,10 +1274,11 @@ class Server:
             logger.debug("Browser PDF export failed.", exc_info=True)
             raise ADRException("Browser PDF export failed.") from exc
 
+    @common_utils.renamed_parameter("file_name", "filename", since="1.1.0", removed_in="2.0")
     def export_report_as_pdf(
         self,
         report_guid: str,
-        file_name: str | os.PathLike[str],
+        filename: str | os.PathLike[str],
         query: dict[str, object] | None = None,
         item_filter: str | None = None,
         page: Sequence[int] | None = None,
@@ -1285,7 +1291,7 @@ class Server:
             query = {}
         query["print"] = "pdf"
         url = self.build_url_with_query(report_guid, query, item_filter)
-        file_path = os.path.abspath(file_name)
+        file_path = os.path.abspath(filename)
         # Only a Qt parent requests in-process export. Other callers can skip Qt entirely.
         if report_objects._is_qt_object(parent) and _load_qt():
             # instance() can return a core-only application. QWebEngineView is a
@@ -1327,14 +1333,20 @@ class Server:
             cmd, use_software_gl=True, exec_basis=exec_basis, ansys_version=ansys_version
         )
 
-    def export_report_as_pptx(self, report_guid, file_name, query=None):
+    @common_utils.renamed_parameter("file_name", "filename", since="1.1.0", removed_in="2.0")
+    def export_report_as_pptx(self, report_guid, filename, query=None):
         """Method to export a report template with guid of report_guid as a pptx file of
-        name file_name."""
+        name filename.
+
+        .. versionchanged:: 1.1.0
+            ``file_name`` was renamed to ``filename``. ``file_name`` still works as
+            a deprecated keyword until 2.0.
+        """
         if query is None:
             query = {}
         query["format"] = "pptx"
         url = self.build_url_with_query(report_guid, query, rest_api=True)
-        self._download_report(url, file_name)
+        self._download_report(url, filename)
 
     def get_pptx_from_report(self, report_guid, directory_name=None, query=None):
         """
@@ -1366,9 +1378,47 @@ class Server:
         else:
             raise Exception(f"The server returned an error code {resp.status_code}")
 
+    def export_templates_to_dict(self, report_guid: str) -> dict:
+        """Export a report's template tree as a JSON import document.
+
+        Parameters
+        ----------
+        report_guid : str
+            GUID of the root template of the report.
+
+        Returns
+        -------
+        dict
+            The document, which :meth:`import_templates_from_json` reads.
+        """
+        # Imported here so that importing the package doesn't load the import code.
+        from .json_import import build_template_document
+
+        return build_template_document(*self._collect_templates(report_guid))
+
+    def export_templates_to_json(self, report_guid: str, filename: str | os.PathLike) -> None:
+        """Export a report's template tree to a JSON import document file.
+
+        Parameters
+        ----------
+        report_guid : str
+            GUID of the root template of the report.
+        filename : str or os.PathLike
+            Path of the JSON file. An existing file is replaced. Unlike the
+            deprecated export methods, the file isn't made read-only.
+        """
+        # Imported here so that importing the package doesn't load the import code.
+        from .json_import import save_document
+
+        save_document(self.export_templates_to_dict(report_guid), filename)
+
     def get_templates_as_dict(self, root_guid):
         """
         Convert report templates rooted at the specified root_guid into a JSON-compatible dictionary.
+
+        .. deprecated:: 1.1.0
+            Use :meth:`export_templates_to_dict`. This method and the template
+            format it returns will be removed in 2.0.
 
         Parameters
         ----------
@@ -1380,26 +1430,101 @@ class Server:
         dict
             A Python dictionary representation of the template hierarchy.
         """
+        common_utils.warn_deprecated(
+            "'Server.get_templates_as_dict'",
+            "'Server.export_templates_to_dict'",
+            since="1.1.0",
+            removed_in="2.0",
+        )
+        return self._get_templates_as_dict(root_guid)
+
+    def _get_templates_as_dict(self, root_guid):
+        """Build the template tree rooted at ``root_guid``, keyed by ``Template_N``."""
+        templates_data, _ = self._collect_templates(root_guid)
+        return templates_data
+
+    def _collect_templates(self, root_guid: str) -> tuple[dict[str, dict], dict[str, int]]:
+        """Return the ``Template_N`` tree under ``root_guid``, and the ``N`` of each GUID."""
         templates_data = {}
         templates = self.get_objects(objtype=report_objects.TemplateREST)
         template_guid_id_map = {root_guid: 0}
         self._build_template_data(root_guid, templates_data, templates, template_guid_id_map)
-        return templates_data
+        return templates_data, template_guid_id_map
 
     def store_json(self, root_guid, filename):
         """
-        Given a root guid, generate a JSON file rooted this guid, and store the file on disk
+        Given a root guid, generate a JSON file rooted this guid, and store the file on disk.
+        The file is made read-only.
+
+        .. deprecated:: 1.1.0
+            Use :meth:`export_templates_to_json`. This method and the template
+            format it writes will be removed in 2.0.
         """
-        templates_data = self.get_templates_as_dict(root_guid)
+        common_utils.warn_deprecated(
+            "'Server.store_json'",
+            "'Server.export_templates_to_json'",
+            since="1.1.0",
+            removed_in="2.0",
+        )
+        self._store_json(root_guid, filename)
+
+    def _store_json(self, root_guid, filename):
+        """Write the template tree rooted at ``root_guid`` to a read-only JSON file."""
+        templates_data = self._get_templates_as_dict(root_guid)
         with open(filename, "w", encoding="utf-8") as json_file:
             json.dump(templates_data, json_file, indent=4)
 
         # Make the file read-only
         os.chmod(filename, 0o444)
 
+    def import_templates_from_json(
+        self, document: str | Path | dict, *, logger: logging.Logger | None = None
+    ) -> int:
+        """Import a report's template tree from a JSON document into this server.
+
+        Reads the same document as
+        :meth:`ansys.dynamicreporting.core.Service.import_templates_from_json`,
+        which documents the format and behaves the same way.
+
+        Parameters
+        ----------
+        document : str, pathlib.Path, or dict
+            Path to the JSON document, or the already-decoded document.
+        logger : logging.Logger, optional
+            Logger for warnings. The package logger is used when it is ``None``.
+
+        Returns
+        -------
+        int
+            Number of templates created.
+
+        Raises
+        ------
+        InvalidPath
+            If the JSON file is missing or can't be read.
+        JSONImportError
+            If the document or any of its templates is invalid, or the templates
+            can't be saved.
+        """
+        # Imported here so that importing the package doesn't load the import code.
+        from .json_import import load_template_document
+
+        # Fall back to the package logger, so warnings are never silently dropped.
+        logger = logger or logging.getLogger("ansys.dynamicreporting.core")
+        templates = load_template_document(document, logger)
+        if not templates:
+            return 0
+        self._load_templates(templates, logger)
+        return len(templates)
+
     def load_templates_from_file(self, file_path: str | Path) -> None:
         """
         Load templates from a JSON file.
+
+        .. deprecated:: 1.1.0
+            Use :meth:`import_templates_from_json`, which reads the versioned JSON
+            import document. This method and the template format it reads will
+            be removed in 2.0.
 
         Parameters
         ----------
@@ -1415,6 +1540,12 @@ class Server:
             creating or saving a template fails. The original error is chained as
             ``__cause__``.
         """
+        common_utils.warn_deprecated(
+            "'Server.load_templates_from_file'",
+            "'Server.import_templates_from_json'",
+            since="1.1.0",
+            removed_in="2.0",
+        )
         if not Path(file_path).exists():
             raise FileNotFoundError(f"The file '{file_path}' does not exist.")
 
@@ -1424,9 +1555,40 @@ class Server:
         except ValueError as exc:
             raise JSONImportError(extra_detail=f"{file_path} is not valid JSON: {exc}") from exc
 
-        self.load_templates(templates_json)
+        self._load_templates(templates_json)
 
     def load_templates(self, templates: dict, logger: logging.Logger | None = None) -> None:
+        """
+        Load templates from a Python dict.
+
+        .. deprecated:: 1.1.0
+            Use :meth:`import_templates_from_json`, which reads the versioned JSON
+            import document. This method and the template format it reads will
+            be removed in 2.0.
+
+        Parameters
+        ----------
+        templates : dict
+            A dictionary containing the templates to load. Ideally, it is supposed to be converted from JSON.
+        logger : logging.Logger, optional
+            Logger for warnings. The package logger is used when it is ``None``.
+
+        Raises
+        ------
+        JSONImportError
+            If the mapping is not a valid template tree, creating or saving a template
+            fails, or the server rejects the upload. The original error is chained as
+            ``__cause__``.
+        """
+        common_utils.warn_deprecated(
+            "'Server.load_templates'",
+            "'Server.import_templates_from_json'",
+            since="1.1.0",
+            removed_in="2.0",
+        )
+        self._load_templates(templates, logger)
+
+    def _load_templates(self, templates: dict, logger: logging.Logger | None = None) -> None:
         """
         Load templates from a Python dict.
 
@@ -1523,6 +1685,11 @@ class Server:
             )
             child_templates.append(child_template)
 
+        new_guids = {
+            child_id_str: str(child_template.guid)
+            for child_id_str, child_template in zip(children_id_strs, child_templates)
+        }
+        common_utils.remap_child_boxes(parent_template, new_guids)
         built.extend(child_templates)
 
         for child_id_str, child_template in zip(children_id_strs, child_templates):
@@ -1566,19 +1733,15 @@ class Server:
             Number of items created.
         """
         # Imported here so that importing the package doesn't load the import code.
-        from .json_item_import import build_items, load_document
+        from .json_import import build_items, load_item_document
 
         # Fall back to the package logger, so warnings are never silently dropped.
         logger = logger or logging.getLogger("ansys.dynamicreporting.core")
-        application, raw_items, base_dir = load_document(document, logger)
+        raw_items, base_dir = load_item_document(document, logger)
         if not raw_items:
             return 0
         in_progress = []
         try:
-            if application is None:
-                session = self.get_default_session()
-            else:
-                session = self.create_session(application=application)
 
             def build(item_type, fields, attrs):
                 rest_item = self.create_item()
@@ -1588,7 +1751,6 @@ class Server:
                 rest_item.source = fields["source"]
                 rest_item.sequence = fields.get("sequence", 0)
                 rest_item.set_tags(fields.get("tags", ""))
-                rest_item.session = session.guid
                 payload = fields["content"]
                 if isinstance(payload, dict):
                     # Copy, so the setter doesn't change the caller's document.
@@ -1612,17 +1774,15 @@ class Server:
                 base_dir=base_dir,
                 logger=logger,
             )
-            # A new session goes first, so the items can point to it.
-            to_push = items if application is None else [session, *items]
             try:
-                status = self.put_objects(to_push)
+                status = self.put_objects(items)
             except Exception:
-                self._remove_imported(to_push, logger)
+                self._remove_imported(items, logger)
                 raise
             if status != requests.codes.ok:
                 # Read before the cleanup, which can overwrite _last_error.
                 error = self._last_error
-                self._remove_imported(to_push, logger)
+                self._remove_imported(items, logger)
                 raise JSONImportError(
                     extra_detail=f"the server rejected the import (HTTP {status}): {error}"
                 )
@@ -1640,8 +1800,8 @@ class Server:
     def _remove_imported(self, objects: list, logger: logging.Logger) -> None:
         """Best-effort removal of a failed JSON import. Logs a warning for each failure.
 
-        Objects are removed in reverse push order, so items go before the session
-        they point to.
+        Objects are removed in reverse push order, so child templates go before
+        their parents.
         """
         for obj in reversed(objects):
             # One object at a time: del_objects reports only the last failure of a batch.
