@@ -32,10 +32,7 @@ Build a JSON document, write it to disk, and import it with
 The same document works in serverless mode with
 :func:`ADR.import_items_from_json<ansys.dynamicreporting.core.serverless.adr.ADR.import_items_from_json>`.
 
-.. warning::
-
-   **Beta.** The format and the Python API may change in a future release.
-   For the format, see :ref:`ref_json_import_guide`.
+For the format, see :ref:`ref_json_import_guide`.
 
 .. note::
 

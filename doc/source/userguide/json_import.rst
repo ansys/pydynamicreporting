@@ -3,11 +3,9 @@
 JSON import and export
 ######################
 
-.. warning::
+.. note::
 
-   **Beta.** The item import (``import_items_from_json`` and the ``items``
-   section) may change in a future release. The template import and export are
-   not Beta. A breaking change to the format raises the major number of
+   A breaking change to the format raises the major number of
    ``schema_version``.
 
 PyDynamicReporting reads report templates and report items from one JSON

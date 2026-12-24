@@ -101,6 +101,8 @@ Common methods include:
 - ``render(context=None, item_filter="", request=None)``: Render the template to HTML string.
 - ``export_templates_to_dict()``: Return the full template tree as a JSON import document (a dictionary). Only root templates can be exported.
 - ``export_templates_to_json(filename)``: Write the full template tree to a JSON import document file, replacing any existing file. Only root templates can be exported. Unlike the deprecated ``to_json()``, the file isn't made read-only and ``.json`` isn't added to its name.
+- ``to_dict()``: *Deprecated since 1.1.0, removed in 2.0.* Use ``export_templates_to_dict()``. Returns the full template tree in the old JSON format.
+- ``to_json(filename)``: *Deprecated since 1.1.0, removed in 2.0.* Use ``export_templates_to_json()``. Writes the full template tree to a file in the old JSON format, adds ``.json`` to the name if missing, and makes the file read-only. Only root templates can be exported.
 - ``reorder_child(target_child_template, new_position_index)``: Reorder the target template in the `children` list to the specified position.
 
 Template Parameters

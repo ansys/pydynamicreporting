@@ -1482,11 +1482,6 @@ class ADR:
     def import_items_from_json(self, document: str | Path | dict) -> int:
         """Import report items from a JSON document into the database.
 
-        .. note::
-
-           **Beta.** The document format and this API may change in a future
-           release.
-
         Every item is checked and built first, and nothing is saved unless every
         item is valid. Relative file paths resolve against the folder that holds
         the JSON file, or against the current working directory for a dict.

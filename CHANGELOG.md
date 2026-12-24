@@ -15,8 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   document can hold a report and its items. `Service`, serverless `ADR`, and the low-level
   `Server` provide `import_items_from_json()` and `import_templates_from_json()`, which take a
   file path or a dictionary and return the number of objects created. Invalid documents raise
-  `JSONImportError`. The item import is Beta and may change in a future release; the template
-  import and export are not Beta.
+  `JSONImportError`.
 - `export_templates_to_dict()` and `export_templates_to_json()` on service-mode `Report`
   and serverless root `Template` objects, and on `Service` (by report name), serverless `ADR`
   (by template fields such as `name`), and the low-level `Server` (by report GUID). The result
