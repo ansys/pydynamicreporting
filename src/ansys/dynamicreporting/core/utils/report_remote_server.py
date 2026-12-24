@@ -1482,9 +1482,7 @@ class Server:
 
         Reads the same document as
         :meth:`ansys.dynamicreporting.core.Service.import_templates_from_json`,
-        which documents the format. Unlike it, this method keeps the report name
-        when the server already has a report with that name, and it doesn't
-        remove the templates created before an invalid one.
+        which documents the format and behaves the same way.
 
         Parameters
         ----------
@@ -1514,14 +1512,7 @@ class Server:
         templates = load_template_document(document, logger)
         if not templates:
             return 0
-        try:
-            self._load_templates(templates, logger)
-        except JSONImportError:
-            raise
-        except Exception as exc:
-            # The template loader reports invalid templates with several exception
-            # types; the import reports them all as a JSONImportError, like the item import.
-            raise JSONImportError(extra_detail=str(exc)) from exc
+        self._load_templates(templates, logger)
         return len(templates)
 
     def load_templates_from_file(self, file_path: str | Path) -> None:

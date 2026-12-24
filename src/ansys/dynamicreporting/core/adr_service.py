@@ -1098,14 +1098,7 @@ class Service:
         templates = load_template_document(document, self.logger)
         if not templates:
             return 0
-        try:
-            self._load_templates(templates)
-        except JSONImportError:
-            raise
-        except Exception as exc:
-            # The template loader reports invalid templates with several exception
-            # types; the import reports them all as a JSONImportError, like the item import.
-            raise JSONImportError(extra_detail=str(exc)) from exc
+        self._load_templates(templates)
         return len(templates)
 
     def export_templates_to_dict(self, report_name: str) -> dict:
