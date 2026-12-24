@@ -142,8 +142,8 @@ env-vars = { PYTHONPATH = "." }
 [tool.uv]
 default-groups = "all"
 link-mode = "copy"
-# Set a minimum only. ansys/actions always installs the newest uv and has no input to
-# choose another version, so an upper limit or an exact pin breaks CI on a uv release.
+# Keep a lower bound without an upper cap: ansys/actions provisions the latest uv
+# (>=0.13.4), so an exact pin or upper bound breaks CI on new uv releases.
 required-version = ">=0.13.15"
 
 [tool.pytest.ini_options]
