@@ -267,6 +267,9 @@ class Template(BaseModel):
         the concrete subclass to use based on :attr:`report_type` and the
         :class:`ReportType` registry. For backward compatibility, plain
         names are prefixed with ``"Layout:"``.
+
+        :attr:`children` follow the saved :attr:`children_order`, as in a
+        rendered report.
         """
         # Dispatch to the correct subclass when called on the base Template.
         if cls is Template:
@@ -280,6 +283,12 @@ class Template(BaseModel):
             obj = templ_cls._from_db(orm_instance, **kwargs)
         else:
             obj = super()._from_db(orm_instance, **kwargs)
+            # The database returns the children in any order, and save() writes the order
+            # of this list back. Children missing from the saved order go last.
+            positions = {
+                guid: index for index, guid in enumerate(obj.children_order.lower().split(","))
+            }
+            obj.children.sort(key=lambda child: positions.get(str(child.guid), len(positions)))
 
         # Hydrate :attr:`_properties` fields from the stored property dict.
         props = obj.get_property()

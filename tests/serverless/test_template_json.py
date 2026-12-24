@@ -502,6 +502,20 @@ def test_adr_export_finds_the_report_by_name_or_guid(adr_serverless, tmp_path):
 
 
 @pytest.mark.ado_test
+def test_adr_export_keeps_the_saved_order_of_the_sections(adr_serverless):
+    root = adr_serverless.create_template(BasicLayout, name=_unique("json-export-order"))
+    root.save()
+    for name in "ABC":
+        adr_serverless.create_template(PanelLayout, name=name, parent=root).save()
+    root.reorder_child(root.children[2], 0)
+    root.save()
+
+    document = adr_serverless.export_templates_to_dict(name=root.name)
+
+    assert [entry["name"] for entry in document["templates"]] == [root.name, "C", "A", "B"]
+
+
+@pytest.mark.ado_test
 @pytest.mark.parametrize(
     ("lookup", "message"),
     [

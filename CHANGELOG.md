@@ -101,6 +101,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Serverless templates loaded from the database list their `children` in the saved order, as
+  the rendered report does. Before, they came in database order, so saving a loaded template
+  reset the order of its sections.
 - Browser-PDF export wraps tree labels and values, including long identifiers,
   within the available column width instead of clipping them on narrow pages.
 - Browser-PDF export no longer squeezes a visual into the space left by a long
