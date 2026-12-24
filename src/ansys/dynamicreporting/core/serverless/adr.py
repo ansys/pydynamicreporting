@@ -57,6 +57,7 @@ import warnings
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import unquote
 
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management import call_command
@@ -72,10 +73,12 @@ from ..adr_utils import get_logger
 from ..compatibility import get_compatibility_warning_for_install_version
 from ..common_utils import (
     PDFPageSize,
+    _django_dir_for_product_root,
     populate_template,
     resolve_install_info,
     validate_template_tree,
 )
+from ..constants import CANONICAL_STATIC_URL
 from ..docker_support import DockerLauncher
 from ..exceptions import (
     ADRException,
@@ -1127,6 +1130,128 @@ class ADR:
     def static_url(self) -> str:
         """Relative URL prefix used for static files."""
         return self._static_url
+
+    def get_installation_static_routes(self) -> dict[str, str]:
+        """Return URL prefixes mapped to static directories in the installation.
+
+        The returned routes let a host application serve ADR assets directly
+        from the resolved Ansys installation without running ``collectstatic``.
+        This method only describes the routes; it does not serve files or
+        configure a web framework.
+
+        Returns
+        -------
+        dict[str, str]
+            URL prefixes mapped to absolute static directory paths. For
+            example, for version 261 and ``static_url="/adr-static/"``, the
+            keys are ``/adr-static/``, ``/static/`` and ``/ansys261/``. The
+            first two map to the ``nexus261/django/static`` directory under
+            :attr:`ansys_installation`, and ``/ansys261/`` maps to its
+            ``ansys261`` subfolder.
+
+        Raises
+        ------
+        ImproperlyConfiguredError
+            If the installation directory, its ``nexus<version>/django/static``
+            directory, or that directory's ``ansys<version>`` subfolder does
+            not exist, or if ``static_url`` breaks one of these rules:
+
+            - It is a string that starts and ends with ``/`` and is not ``/``.
+            - It contains no whitespace or non-printable characters, no
+              backslash, no ``?``, no ``#``, and no empty path segment
+              (``//``).
+            - It contains no ``.`` or ``..`` path segment, including
+              percent-encoded forms such as ``%2e%2e``.
+            - It can be ``/static/``, but it cannot be nested under
+              ``/static/``, and it cannot be ``/ansys<version>/`` or nested
+              under it.
+
+            ``static_url`` is not compared with ``media_url``.
+        """
+        static_url = self._static_url
+        if not isinstance(static_url, str):
+            raise ImproperlyConfiguredError(
+                f"The 'static_url' option {static_url!r} must be a string."
+            )
+        # Each rule has its own message because the exception text is the only
+        # diagnostic. The character and segment rules reject prefixes that do not
+        # reach this host as written: browsers remove tabs and newlines,
+        # percent-encode other whitespace and non-printable characters, resolve
+        # "." and ".." segments, including their "%2e" forms, and read a leading
+        # "//" as the start of another host's URL. Django's static URL joining
+        # also drops empty segments inside the prefix.
+        prefix_rules = (
+            ("start with '/'", static_url.startswith("/")),
+            ("end with '/'", static_url.endswith("/")),
+            ("name a path below the site root", static_url != "/"),
+            (
+                "not contain whitespace or non-printable characters",
+                not any(char.isspace() or not char.isprintable() for char in static_url),
+            ),
+            ("not contain an empty path segment ('//')", "//" not in static_url),
+            ("not contain a backslash ('\\')", "\\" not in static_url),
+            ("not contain a query ('?')", "?" not in static_url),
+            ("not contain a fragment ('#')", "#" not in static_url),
+            (
+                "not contain a '.' or '..' path segment, including percent-encoded forms",
+                all(unquote(segment) not in {".", ".."} for segment in static_url.split("/")),
+            ),
+        )
+        for rule, is_met in prefix_rules:
+            if not is_met:
+                raise ImproperlyConfiguredError(
+                    f"The 'static_url' option {static_url!r} must {rule}."
+                )
+
+        installation_root = self._ansys_installation.resolve()
+        if not installation_root.is_dir():
+            raise ImproperlyConfiguredError(
+                f"The resolved Ansys installation directory does not exist: '{installation_root}'."
+            )
+
+        static_root = (
+            _django_dir_for_product_root(installation_root, self._ansys_version) / "static"
+        ).resolve()
+        if not static_root.is_dir():
+            raise ImproperlyConfiguredError(
+                f"The Ansys installation static directory does not exist: '{static_root}'."
+            )
+
+        # Viewer modules, Draco decoders and 3D proxy images are requested under
+        # /ansys<version>/ whatever static_url is, for example
+        # /ansys261/nexus/images/proxy_viewer.png, so this route is always returned.
+        version_url = f"/ansys{self._ansys_version}/"
+        version_static_root = (static_root / f"ansys{self._ansys_version}").resolve()
+        if not version_static_root.is_dir():
+            raise ImproperlyConfiguredError(
+                "The Ansys installation versioned static directory does not exist: "
+                f"'{version_static_root}'."
+            )
+
+        # static_url may be CANONICAL_STATIC_URL because both routes serve
+        # static_root. Any other overlap gives one URL two targets: with
+        # static_url="/ansys261/nexus/", /ansys261/nexus/x would map to both
+        # static_root/x and static_root/ansys261/nexus/x.
+        for reserved_url in (CANONICAL_STATIC_URL, version_url):
+            if static_url == reserved_url and reserved_url == CANONICAL_STATIC_URL:
+                continue
+            if (
+                static_url == reserved_url
+                or static_url.startswith(reserved_url)
+                or reserved_url.startswith(static_url)
+            ):
+                raise ImproperlyConfiguredError(
+                    f"The configured static URL prefix '{static_url}' overlaps the required "
+                    f"ADR static prefix '{reserved_url}'."
+                )
+
+        # Product pages also request some assets under CANONICAL_STATIC_URL, for
+        # example /static/website/content/adr-web-components.css, so that route is
+        # always returned. setdefault adds nothing when static_url is that prefix.
+        routes = {static_url: str(static_root)}
+        routes.setdefault(CANONICAL_STATIC_URL, str(static_root))
+        routes[version_url] = str(version_static_root)
+        return routes
 
     @property
     def media_url(self) -> str:
