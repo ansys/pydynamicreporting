@@ -1305,11 +1305,6 @@ class ADR:
     def import_templates_from_json(self, document: str | Path | dict) -> int:
         """Import a report's template tree from a JSON document into the database.
 
-        .. note::
-
-           **Beta.** The document format and this API may change in a future
-           release.
-
         The document is the one :meth:`import_items_from_json` reads: its
         ``templates`` section lists the templates, and each names itself with
         ``guid`` and points to its ``parent`` and ``children`` by ``guid``. The
@@ -1351,11 +1346,6 @@ class ADR:
     def export_templates_to_dict(self, **kwargs) -> dict:
         """Export a report's template tree as a JSON import document.
 
-        .. note::
-
-           **Beta.** The document format and this API may change in a future
-           release.
-
         Parameters
         ----------
         **kwargs : Any
@@ -1376,11 +1366,6 @@ class ADR:
 
     def export_templates_to_json(self, filename: str | Path, **kwargs) -> None:
         """Export a report's template tree to a JSON import document file.
-
-        .. note::
-
-           **Beta.** The document format and this API may change in a future
-           release.
 
         Parameters
         ----------

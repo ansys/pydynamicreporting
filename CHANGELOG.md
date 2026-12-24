@@ -9,14 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Beta: import report items and report templates from one versioned JSON document
+- Import report items and report templates from one versioned JSON document
   (`schema_version` `"1.0.0"`), and export report templates to it. The document holds an
   `items` list and a `templates` list, and each import reads only its own section, so one
   document can hold a report and its items. `Service`, serverless `ADR`, and the low-level
   `Server` provide `import_items_from_json()` and `import_templates_from_json()`, which take a
   file path or a dictionary and return the number of objects created. Invalid documents raise
-  `JSONImportError`.
-- Beta: `export_templates_to_dict()` and `export_templates_to_json()` on service-mode `Report`
+  `JSONImportError`. The item import is Beta and may change in a future release; the template
+  import and export are not Beta.
+- `export_templates_to_dict()` and `export_templates_to_json()` on service-mode `Report`
   and serverless root `Template` objects, and on `Service` (by report name), serverless `ADR`
   (by template fields such as `name`), and the low-level `Server` (by report GUID). The result
   is the JSON document that `import_templates_from_json()` reads. Templates are identified by

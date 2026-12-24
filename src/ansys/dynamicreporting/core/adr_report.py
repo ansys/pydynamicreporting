@@ -915,11 +915,6 @@ class Report:
     def export_templates_to_dict(self) -> dict:
         """Export this report's template tree as a JSON import document.
 
-        .. note::
-
-           **Beta.** The document format and this API may change in a future
-           release.
-
         Returns
         -------
         dict
@@ -937,11 +932,6 @@ class Report:
 
     def export_templates_to_json(self, filename: str | os.PathLike) -> None:
         """Export this report's template tree to a JSON import document file.
-
-        .. note::
-
-           **Beta.** The document format and this API may change in a future
-           release.
 
         Parameters
         ----------

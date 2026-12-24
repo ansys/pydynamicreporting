@@ -9,10 +9,7 @@ deserializing report templates. It allows you to export templates as local
 JSON files and rebuild them through JSON imports. This section describes
 the process of converting a report template and loading it back in.
 
-.. warning::
-
-   **Beta.** The JSON document format and the Python API may change in a future
-   release. For the format, see :ref:`ref_json_import_guide`.
+For the JSON document format, see :ref:`ref_json_import_guide`.
 
 .. note::
 
