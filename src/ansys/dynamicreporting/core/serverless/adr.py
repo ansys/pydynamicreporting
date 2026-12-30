@@ -73,8 +73,10 @@ from ..compatibility import get_compatibility_warning_for_install_version
 from ..common_utils import (
     PDFPageSize,
     populate_template,
+    remap_child_boxes,
     resolve_install_info,
     validate_template_tree,
+    warn_deprecated,
 )
 from ..docker_support import DockerLauncher
 from ..exceptions import (
@@ -1289,14 +1291,105 @@ class ADR:
         if not children_id_strs:
             return
 
+        new_guids = {}
         for child_id_str in children_id_strs:
             child_attr = templates_json[child_id_str]
             child_template = self._populate_template(child_id_str, child_attr, parent_template)
             child_template.save()
+            new_guids[child_id_str] = str(child_template.guid)
             self._build_templates_from_parent(child_id_str, child_template, templates_json)
+
+        if remap_child_boxes(parent_template, new_guids):
+            parent_template.save()
+
+    def import_templates_from_json(self, document: str | Path | dict) -> int:
+        """Import a report's template tree from a JSON document into the database.
+
+        The document is the one :meth:`import_items_from_json` reads: its
+        ``templates`` section lists the templates, and each names itself with
+        ``guid`` and points to its ``parent`` and ``children`` by ``guid``. The
+        imported templates get new GUIDs. The document must describe a single
+        report tree. Items in the same document
+        are ignored; import them with :meth:`import_items_from_json`.
+
+        Parameters
+        ----------
+        document : str, pathlib.Path, or dict
+            Path to the JSON document, or the already-decoded document, for
+            example from :meth:`export_templates_to_dict`.
+
+        Returns
+        -------
+        int
+            Number of templates created.
+
+        Raises
+        ------
+        InvalidPath
+            If the JSON file is missing or can't be read.
+        JSONImportError
+            If the document or any of its templates is invalid, or the templates
+            can't be saved.
+        RuntimeError
+            If ADR has not been set up.
+        """
+        # Imported here so that importing the package doesn't load the import code.
+        from ..utils.json_import import load_template_document
+
+        self.ensure_setup()
+        templates = load_template_document(document, self._logger)
+        if not templates:
+            return 0
+        self._load_templates(templates)
+        return len(templates)
+
+    def export_templates_to_dict(self, **kwargs) -> dict:
+        """Export a report's template tree as a JSON import document.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Template fields that identify the report, as in :meth:`get_report`
+            (for example, ``name="Report Name"``).
+
+        Returns
+        -------
+        dict
+            The document, which :meth:`import_templates_from_json` reads.
+
+        Raises
+        ------
+        ADRException
+            If no keyword arguments are given or no report matches them.
+        """
+        return self.get_report(**kwargs).export_templates_to_dict()
+
+    def export_templates_to_json(self, filename: str | Path, **kwargs) -> None:
+        """Export a report's template tree to a JSON import document file.
+
+        Parameters
+        ----------
+        filename : str or pathlib.Path
+            Path of the JSON file. An existing file is replaced. Unlike the
+            deprecated export methods, the file isn't made read-only.
+        **kwargs : Any
+            Template fields that identify the report, as in :meth:`get_report`
+            (for example, ``name="Report Name"``).
+
+        Raises
+        ------
+        ADRException
+            If no keyword arguments are given or no report matches them.
+        """
+        self.get_report(**kwargs).export_templates_to_json(filename)
 
     def load_templates_from_file(self, file_path: str | Path) -> None:
         """Load a template tree from a JSON file.
+
+        .. deprecated:: 1.1.0
+            Use :meth:`import_templates_from_json`, which reads the versioned JSON
+            import document. This method and the template format it reads will
+            be removed in 2.0.
 
         Parameters
         ----------
@@ -1313,6 +1406,12 @@ class ADR:
             creating or saving a template fails. The original error is chained as
             ``__cause__``.
         """
+        warn_deprecated(
+            "'ADR.load_templates_from_file'",
+            "'ADR.import_templates_from_json'",
+            since="1.1.0",
+            removed_in="2.0",
+        )
         if not Path(file_path).exists():
             raise FileNotFoundError(f"The file '{file_path}' does not exist.")
 
@@ -1322,9 +1421,37 @@ class ADR:
         except ValueError as exc:
             raise JSONImportError(extra_detail=f"{file_path} is not valid JSON: {exc}") from exc
 
-        self.load_templates(templates_json)
+        self._load_templates(templates_json)
 
     def load_templates(self, templates: dict) -> None:
+        """Load a template tree from a Python dictionary.
+
+        .. deprecated:: 1.1.0
+            Use :meth:`import_templates_from_json`, which reads the versioned JSON
+            import document. This method and the template format it reads will
+            be removed in 2.0.
+
+        Parameters
+        ----------
+        templates : dict
+            A mapping produced by :meth:`Template.to_dict`, typically by
+            reading JSON and decoding it.
+
+        Raises
+        ------
+        JSONImportError
+            If the mapping is not a valid template tree, or creating or saving a template
+            fails. The original error is chained as ``__cause__``.
+        """
+        warn_deprecated(
+            "'ADR.load_templates'",
+            "'ADR.import_templates_from_json'",
+            since="1.1.0",
+            removed_in="2.0",
+        )
+        self._load_templates(templates)
+
+    def _load_templates(self, templates: dict) -> None:
         """Load a template tree from a Python dictionary.
 
         Parameters
@@ -1355,11 +1482,6 @@ class ADR:
     def import_items_from_json(self, document: str | Path | dict) -> int:
         """Import report items from a JSON document into the database.
 
-        .. note::
-
-           **Beta.** The document format and this API may change in a future
-           release.
-
         Every item is checked and built first, and nothing is saved unless every
         item is valid. Relative file paths resolve against the folder that holds
         the JSON file, or against the current working directory for a dict.
@@ -1385,21 +1507,17 @@ class ADR:
             If ADR has not been set up.
         """
         # Imported here so that importing the package doesn't load the import code.
-        from ..utils.json_item_import import build_items, load_document
+        from ..utils.json_import import build_items, load_item_document
 
         self.ensure_setup()
-        application, raw_items, base_dir = load_document(document, self._logger)
+        raw_items, base_dir = load_item_document(document, self._logger)
         if not raw_items:
             return 0
         try:
-            if application is None:
-                session = self._session
-            else:
-                session = Session(application=application)
 
             def build(item_type, fields, attrs):
                 item_cls = Item._type_registry[item_type]
-                obj = item_cls(session=session, dataset=self._dataset, **fields)
+                obj = item_cls(session=self._session, dataset=self._dataset, **fields)
                 for key, value in attrs.items():
                     setattr(obj, key, value)
                 return obj
@@ -1417,17 +1535,13 @@ class ADR:
                 base_dir=base_dir,
                 logger=self._logger,
             )
-            # A new session goes first, so the items can point to it.
-            to_save = objs if application is None else [session, *objs]
             try:
-                ADR.create_objects(to_save)
+                ADR.create_objects(objs)
             except Exception:
                 try:
                     # Finds only the items that were saved. Each item's delete()
                     # also removes its media file.
                     Item.filter(guid__in=[obj.guid for obj in objs]).delete()
-                    if application is not None and session.saved:
-                        session.delete()
                 except Exception as cleanup_exc:
                     # Never let a cleanup error hide the error that caused the cleanup.
                     self._logger.warning(

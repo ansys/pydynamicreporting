@@ -1,6 +1,5 @@
 {
   "schema_version": "1.0.0",
-  "application": "thermal_solver",
   "items": [
     {
       "type": "string",

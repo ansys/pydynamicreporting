@@ -705,6 +705,57 @@ def test_template_reorder_children(adr_serverless):
     assert [child.name for child in parent.children] == ["child2", "child3", "child1"]
 
 
+def _create_reordered_parent(name):
+    """Save a parent whose children were created as A, B, C and moved to C, A, B."""
+    from ansys.dynamicreporting.core.serverless import BasicLayout, PanelLayout
+
+    parent = PanelLayout.create(name=name)
+    parent.children = [BasicLayout.create(name=child, parent=parent) for child in "ABC"]
+    parent.reorder_child(parent.children[2], 0)
+    parent.save()
+    return parent
+
+
+@pytest.mark.ado_test
+def test_loaded_template_keeps_its_saved_children_order(adr_serverless):
+    from ansys.dynamicreporting.core.serverless import PanelLayout, Template
+
+    parent = _create_reordered_parent("test_loaded_template_keeps_its_saved_children_order")
+
+    by_class = PanelLayout.get(guid=parent.guid)
+    by_base_class = Template.get(guid=parent.guid)
+    by_filter = Template.filter(guid=parent.guid)[0]
+    by_child = Template.get(guid=parent.children[0].guid).parent
+    for loaded in (by_class, by_base_class, by_filter, by_child):
+        assert [child.name for child in loaded.children] == ["C", "A", "B"]
+
+
+@pytest.mark.ado_test
+def test_saving_a_loaded_template_keeps_its_children_order(adr_serverless):
+    from ansys.dynamicreporting.core.serverless import Template
+
+    parent = _create_reordered_parent("test_saving_a_loaded_template_keeps_its_children_order")
+
+    loaded = Template.get(guid=parent.guid)
+    loaded.tags = "dp=dp227"
+    loaded.save()
+
+    assert Template.get(guid=parent.guid).children_order == parent.children_order
+
+
+@pytest.mark.ado_test
+def test_loaded_template_keeps_children_missing_from_the_saved_order(adr_serverless):
+    from ansys.dynamicreporting.core.serverless import BasicLayout, Template
+
+    parent = _create_reordered_parent("test_loaded_template_keeps_unlisted_children")
+    # The parent isn't saved again, so its saved order doesn't list this child.
+    BasicLayout.create(name="D", parent=parent)
+
+    loaded = Template.get(guid=parent.guid)
+
+    assert [child.name for child in loaded.children] == ["C", "A", "B", "D"]
+
+
 @pytest.mark.ado_test
 def test_template_update_children_order(adr_serverless):
     from ansys.dynamicreporting.core.serverless import BasicLayout, PanelLayout

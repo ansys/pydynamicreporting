@@ -40,6 +40,8 @@ import logging
 from PIL import Image, TiffImagePlugin
 import numpy as np
 
+from ..common_utils import renamed_parameter
+
 try:
     import vtk
     from vtk.util.numpy_support import numpy_to_vtk, vtk_to_numpy
@@ -61,12 +63,13 @@ except (ImportError, ValueError) as e:  # pragma: no cover
 
 if HAS_VTK and HAS_DPF:
 
+    @renamed_parameter("output_file_name", "filename", since="1.1.0", removed_in="2.0")
     def generate_enhanced_image_as_tiff(
         model: dpf.Model,
         var_field: dpf.Field,
         part_name: str,
         var_name: str,
-        output_file_name: str,
+        filename: str,
         rotation: tuple[float, float, float] = (0.0, 0.0, 0.0),
         component: str = None,
     ):
@@ -84,8 +87,12 @@ if HAS_VTK and HAS_DPF:
             The name of the part. It will showed on the interactive enhanced image in ADR.
         var_name: str
             The name of the variable. It will showed on the interactive enhanced image in ADR.
-        output_file_name: str
+        filename: str
             output TIFF file name with extension of .tiff or .tif.
+
+            .. versionchanged:: 1.1.0
+                Renamed from ``output_file_name``, which still works as a
+                deprecated keyword until 2.0.
         rotation: Tuple[float, float, float]
             Rotation degrees about X, Y, Z axes. Note not in radians.
         component: str
@@ -93,7 +100,7 @@ if HAS_VTK and HAS_DPF:
             Leave it unfilled if it is a scalar variable.
         """
         _generate_enhanced_image(
-            model, [(var_field, component)], part_name, var_name, output_file_name, rotation
+            model, [(var_field, component)], part_name, var_name, filename, rotation
         )
 
     # def generate_enhanced_image_as_tiff_multi_var_pages(

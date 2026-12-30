@@ -20,14 +20,16 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Shared reading and checking of JSON item import documents.
+"""Shared helpers for the JSON import and export tests."""
 
-Used by ``Server.import_items_from_json`` (service mode) and
-``ADR.import_items_from_json`` (serverless mode). The entry points import this
-package inside the method, so importing ``ansys.dynamicreporting.core`` doesn't
-load it.
-"""
+import json
 
-from .parser import build_items, load_document
+GUID_0, GUID_1, GUID_2, GUID_3 = (f"{digit * 8}-0000-4000-8000-000000000000" for digit in "0123")
 
-__all__ = ["build_items", "load_document"]
+
+def number_guids(document):
+    """Replace each template GUID with its position, to compare reports with different GUIDs."""
+    text = json.dumps(document)
+    for index, template in enumerate(document["templates"]):
+        text = text.replace(template["guid"], f"guid-{index}")
+    return json.loads(text)

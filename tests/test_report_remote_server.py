@@ -764,7 +764,7 @@ def test_export_browser_pdf_renders_live_report_url(tmp_path, monkeypatch) -> No
     margins = {"top": "8mm", "right": "14mm", "bottom": "8mm", "left": "14mm"}
     server.export_report_as_browser_pdf(
         report_guid="report-guid",
-        file_name=str(output_file),
+        filename=str(output_file),
         query=query,
         item_filter="A|i_tags|cont|dp=dp227;",
         landscape=True,
@@ -805,11 +805,11 @@ def test_export_browser_pdf_renders_live_report_url(tmp_path, monkeypatch) -> No
     assert query == {"colormode": "dark"}
 
 
-def test_export_browser_pdf_requires_file_name() -> None:
+def test_export_browser_pdf_requires_filename() -> None:
     server = r.Server()
 
-    with pytest.raises(ADRException, match="non-empty file_name"):
-        server.export_report_as_browser_pdf(report_guid="report-guid", file_name="")
+    with pytest.raises(ADRException, match="non-empty filename"):
+        server.export_report_as_browser_pdf(report_guid="report-guid", filename="")
 
 
 def test_export_browser_pdf_requires_install_metadata(tmp_path, monkeypatch) -> None:
@@ -829,7 +829,7 @@ def test_export_browser_pdf_requires_install_metadata(tmp_path, monkeypatch) -> 
     ):
         server.export_report_as_browser_pdf(
             report_guid="report-guid",
-            file_name=str(tmp_path / "browser-report.pdf"),
+            filename=str(tmp_path / "browser-report.pdf"),
         )
 
 
@@ -875,7 +875,7 @@ def test_export_browser_pdf_wraps_renderer_failures(tmp_path, monkeypatch) -> No
     with pytest.raises(ADRException, match=r"Browser PDF export failed\.$") as exc_info:
         server.export_report_as_browser_pdf(
             report_guid="report-guid",
-            file_name=str(tmp_path / "browser-report.pdf"),
+            filename=str(tmp_path / "browser-report.pdf"),
             ansys_installation="/opt/ansys/v271",
             ansys_version=271,
         )
@@ -1073,7 +1073,7 @@ def test_export_browser_pdf_wraps_output_write_failures(tmp_path, monkeypatch) -
     with pytest.raises(ADRException, match=r"Browser PDF export failed\.$") as exc_info:
         server.export_report_as_browser_pdf(
             report_guid="report-guid",
-            file_name=str(output_directory),
+            filename=str(output_directory),
             ansys_installation="/opt/ansys/v271",
             ansys_version=271,
         )
@@ -1100,14 +1100,14 @@ def test_export_pdf(adr_service_query, get_exec) -> None:
             ansys_version = int(matches.group(1))
         s.export_report_as_pdf(
             report_guid=my_report.report.guid,
-            file_name="mytest",
+            filename="mytest",
             exec_basis=exec_basis,
             ansys_version=ansys_version,
         )
     else:
         # If no local installation, then you can not run the routine for pdf conversion. OSError expected.
         try:
-            s.export_report_as_pdf(report_guid=my_report.report.guid, file_name="mytest")
+            s.export_report_as_pdf(report_guid=my_report.report.guid, filename="mytest")
         except OSError:
             success = True
     assert success is True
@@ -1134,7 +1134,7 @@ def test_export_pdf_with_filter(adr_service_query, get_exec) -> None:
             ansys_version = int(matches.group(1))
         s.export_report_as_pdf(
             report_guid=my_report.report.guid,
-            file_name="mytest",
+            filename="mytest",
             exec_basis=exec_basis,
             ansys_version=ansys_version,
             item_filter=item_filter,
@@ -1143,7 +1143,7 @@ def test_export_pdf_with_filter(adr_service_query, get_exec) -> None:
         # If no local installation, then you can not run the routine for pdf conversion. OSError expected.
         try:
             s.export_report_as_pdf(
-                report_guid=my_report.report.guid, file_name="mytest", item_filter=item_filter
+                report_guid=my_report.report.guid, filename="mytest", item_filter=item_filter
             )
         except OSError:
             success = True
@@ -1498,7 +1498,7 @@ def test_export_pptx_error(adr_service_query) -> None:
     success = False
     try:
         # exports the root report instead of the pptx link.
-        s.export_report_as_pptx(report_guid=my_report.report.guid, file_name="mypresentation")
+        s.export_report_as_pptx(report_guid=my_report.report.guid, filename="mypresentation")
     except Exception as e:
         print(f"Expected exception received: {str(e)}")
         success = True
