@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Require `statsmodels>=0.15.0,<0.16.0` for SciPy 2.0 compatibility
+  (drops `statsmodels` 0.14's import of the removed `scipy.interpolate.interp2d`).
 - Document ADR's return to multiple releases per year while retaining the
   annual product-line compatibility policy.
 - Exclude development marker tags (`v*.dev*`) from the CI-CD and
